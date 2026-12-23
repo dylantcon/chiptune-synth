@@ -32,7 +32,7 @@ import java.util.Map;
  */
 public class NsfSongWriter {
 
-  private static final int CAPTURE_FRAMES = 24000;
+  private static final int CAPTURE_FRAMES = 40000;
   private static final int MIN_LOOP = 300;
   private static final int MAX_LOOP = CAPTURE_FRAMES / 2 - 1000;
   private static final int LINE_WIDTH = 80;
@@ -89,7 +89,7 @@ public class NsfSongWriter {
         || triangleOn(a) && a.triPeriod != b.triPeriod) {
       return false;
     }
-    if (a.sampleStart != b.sampleStart) {
+    if (a.sampleKey() != b.sampleKey()) {
       return false;
     }
     return a.noiseVolume == b.noiseVolume && (a.noiseVolume == 0
@@ -223,50 +223,65 @@ public class NsfSongWriter {
   }
 
   // the samples that the song uses, in order of appearance
-  private Map<Integer, Frame> samples() {
-    Map<Integer, Frame> found = new LinkedHashMap<>();
+  private Map<Long, Frame> samples() {
+    Map<Long, Frame> found = new LinkedHashMap<>();
     for (int i = 0; i < head + loop; i++) {
-      if (frames[i].sampleStart != 0) {
-        found.putIfAbsent(frames[i].sampleStart, frames[i]);
+      if (frames[i].sampleKey() != 0) {
+        found.putIfAbsent(frames[i].sampleKey(), frames[i]);
       }
+    }
+    // some drivers set the level at the start but never play a sample
+    if (found.values().stream().allMatch(f -> f.sampleStop)) {
+      found.clear();
     }
     return found;
   }
 
-  private List<String> sampleRows(List<Integer> addresses, int from, int to) {
+  private List<String> sampleRows(List<Long> keys, int from, int to) {
     List<String> out = new ArrayList<>();
     for (int i = from, end; i < to; i = end) {
       end = i + 1;
-      while (end < to && frames[end].sampleStart == 0) {
+      while (end < to && frames[end].sampleKey() == 0) {
         end++;
       }
-      int address = frames[i].sampleStart;
-      out.add(row(address == 0 ? "R" : addresses.indexOf(address), end - i));
+      long key = frames[i].sampleKey();
+      out.add(row(key == 0 ? "R" : keys.indexOf(key), end - i));
     }
     return out;
   }
 
   private void sampleChannel(StringBuilder s) {
-    Map<Integer, Frame> used = samples();
+    Map<Long, Frame> used = samples();
     if (used.isEmpty()) {
       return;
     }
-    List<Integer> addresses = new ArrayList<>(used.keySet());
+    List<Long> keys = new ArrayList<>(used.keySet());
     channel(s, "SAMPLES (DMC)", "getSampleHits", "dmc", "addSampleHits(",
-        (a, b) -> sampleRows(addresses, a, b));
+        (a, b) -> sampleRows(keys, a, b));
     s.append("  @Override\n  public DmcSample[] getDmcSamples() {\n"
         + "    return new DmcSample[] {\n");
-    used.forEach((address, f) -> {
-      s.append("      new DmcSample(").append(f.sampleRate).append(", ")
-          .append(f.sampleLevel).append(",\n");
-      String hex = nsf.sampleHex(address, f.sampleLength);
-      for (int k = 0; k < hex.length(); k += HEX_PER_LINE) {
-        int end = Math.min(hex.length(), k + HEX_PER_LINE);
-        s.append(k == 0 ? "          \"" : "          + \"")
-            .append(hex, k, end).append(end < hex.length() ? "\"\n" : "\"),\n");
+    // samples can share a recording, so each recording is written only once
+    Map<String, String> recordings = new LinkedHashMap<>();
+    used.values().forEach(f -> {
+      if (f.sampleStop) {
+        s.append("      DmcSample.stopAt(").append(f.sampleLevel).append("),\n");
+        return;
       }
+      String hex = nsf.sampleHex(f.sampleStart, f.sampleLength);
+      recordings.putIfAbsent(hex, "RECORDING_" + recordings.size());
+      s.append("      new DmcSample(").append(f.sampleRate).append(", ")
+          .append(f.sampleLevel).append(", ").append(recordings.get(hex))
+          .append("),\n");
     });
     s.append("    };\n  }\n\n");
+    recordings.forEach((hex, name) -> {
+      s.append("  private static final String ").append(name).append(" =\n");
+      for (int k = 0; k < hex.length(); k += HEX_PER_LINE) {
+        int end = Math.min(hex.length(), k + HEX_PER_LINE);
+        s.append(k == 0 ? "      \"" : "      + \"").append(hex, k, end)
+            .append(end < hex.length() ? "\"\n" : "\";\n\n");
+      }
+    });
   }
 
   /* === JAVA OUTPUT === */

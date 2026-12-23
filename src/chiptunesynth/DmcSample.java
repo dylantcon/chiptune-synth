@@ -26,12 +26,25 @@ public final class DmcSample {
    * @param hex        the sample bytes as hexadecimal text
    */
   public DmcSample(int rate, int startLevel, String hex) {
-    this.stepsPerSecond = NoiseChannel.CPU_HZ / RATE_CYCLES[rate];
+    this.stepsPerSecond = stepsPerSecond(rate);
     this.startLevel = startLevel;
     this.data = new byte[hex.length() / 2];
     for (int i = 0; i < data.length; i++) {
       data[i] = (byte) Integer.parseInt(hex.substring(2 * i, 2 * i + 2), 16);
     }
+  }
+
+  /**
+   * A hit that plays no sound. It stops the current sample and moves the
+   * output to a level. Drivers use this to end a sampled bass note.
+   */
+  public static DmcSample stopAt(int level) {
+    return new DmcSample(0, level, "");
+  }
+
+  /** Speed of a hardware rate, 0-15. A faster rate gives a higher pitch. */
+  public static double stepsPerSecond(int rate) {
+    return NoiseChannel.CPU_HZ / RATE_CYCLES[rate];
   }
 
   int steps() {

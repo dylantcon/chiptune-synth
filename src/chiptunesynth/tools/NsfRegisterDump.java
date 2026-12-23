@@ -1,5 +1,6 @@
 package chiptunesynth.tools;
 
+import chiptunesynth.DmcSample;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;
@@ -61,6 +62,8 @@ public class NsfRegisterDump {
   private final int[] resets = new int[4];      // writes that restart a note
   private int sampleStart;                       // address, 0 = no new sample
   private double sampleFramesLeft;
+  private boolean sampleCut;                     // stopped before its end
+  private boolean levelWritten;                  // direct write to $4011
 
   // hardware units. index = channel: 0 and 1 pulse, 2 triangle, 3 noise
   private static final int[] LENGTHS = {
@@ -86,6 +89,20 @@ public class NsfRegisterDump {
     public boolean noiseShort;
     public int sampleStart;         // address of a sample that starts, or 0
     public int sampleLength, sampleRate, sampleLevel;
+    public boolean sampleStop;      // the sample stops and the level is set
+
+    /**
+     * Identifies what the sample channel does on this frame, or 0 for nothing.
+     * One recording at two rates gives two keys, because a bass uses the rate
+     * to choose its note.
+     */
+    public long sampleKey() {
+      if (sampleStop) {
+        return 1L << 40 | sampleLevel;
+      }
+      return sampleStart == 0 ? 0 : (long) sampleStart << 24
+          | sampleLength << 12 | sampleRate << 7 | sampleLevel;
+    }
     public String sweeps;
   }
 
@@ -154,8 +171,11 @@ public class NsfRegisterDump {
     for (int f = 0; f < frames; f++) {
       java.util.Arrays.fill(resets, 0);
       sampleStart = 0;
+      sampleCut = false;
+      levelWritten = false;
       sampleFramesLeft--;
       call(playAddr);
+      checkSampleWrites();
       for (int quarter = 1; quarter <= 4; quarter++) {
         clockEnvelopes();
         if (quarter % 2 == 0) {
@@ -167,6 +187,17 @@ public class NsfRegisterDump {
       }
     }
     return out;
+  }
+
+  // stop with an error, and do not write a song that sounds wrong
+  private void checkSampleWrites() {
+    boolean started = sampleStart != 0;
+    if (sampleCut && !levelWritten && !started) {
+      throw new IllegalStateException("a sample stops but keeps its level");
+    }
+    if (levelWritten && !started && sampleFramesLeft > 0) {
+      throw new IllegalStateException("the level changes during a sample");
+    }
   }
 
   private void reset() {
@@ -286,6 +317,7 @@ public class NsfRegisterDump {
     f.sampleLength = apu[0x13] * 16 + 1;
     f.sampleRate = apu[0x10] & 15;
     f.sampleLevel = apu[0x11] & 0x7F;
+    f.sampleStop = levelWritten && sampleStart == 0;
     return f;
   }
 
@@ -307,8 +339,11 @@ public class NsfRegisterDump {
       apu[at - 0x4000] = val;
       if (at < 0x4010 && at % 4 == 3) {
         restartNote((at - 0x4000) / 4, val);
+      } else if (at == 0x4011) {
+        levelWritten = true;
       } else if (at == 0x4015) {
         if ((val & 0x10) == 0) {
+          sampleCut |= sampleFramesLeft > 0;
           sampleFramesLeft = 0;
         } else if (sampleFramesLeft <= 0) {
           startSample();
@@ -327,12 +362,13 @@ public class NsfRegisterDump {
   }
 
   private void startSample() {
-    if ((apu[0x10] & 0x80) != 0) {
+    if ((apu[0x10] & 0x40) != 0) {
       throw new IllegalStateException("looping DMC samples are not supported");
     }
     sampleStart = 0xC000 + apu[0x12] * 64;
     double steps = (apu[0x13] * 16 + 1) * 8;
-    sampleFramesLeft = steps * 60 / 4000;        // slowest rate, about 4 kHz
+    sampleFramesLeft = steps * 60
+        / DmcSample.stepsPerSecond(apu[0x10] & 15);
   }
 
   /** Bytes of a DMC sample as hexadecimal text. Call after capture. */
