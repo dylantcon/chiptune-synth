@@ -82,17 +82,34 @@ public interface ChiptuneSong {
   public static final int NZ8 = 136, NZ9 = 137, NZ10 = 138, NZ11 = 139;
   public static final int NZ12 = 140, NZ13 = 141, NZ14 = 142, NZ15 = 143;
 
+  // The same 16 periods in the LFSR's short mode. The pattern repeats after
+  // only 93 steps, so the ear hears a metallic pitch and not a hiss.
+  public static final int NZ_SHORT_BASE = 144;
+  public static final int NZS0 = 144, NZS1 = 145, NZS2 = 146, NZS3 = 147;
+  public static final int NZS4 = 148, NZS5 = 149, NZS6 = 150, NZS7 = 151;
+  public static final int NZS8 = 152, NZS9 = 153, NZS10 = 154, NZS11 = 155;
+  public static final int NZS12 = 156, NZS13 = 157, NZS14 = 158, NZS15 = 159;
+
   /**
    * True if a noise-channel midi value encodes a raw NES noise period
-   * (NZ0..NZ15) rather than a drum selector or pitched note. Keeps the
-   * synth's dispatch a one-liner and keeps the 128..143 encoding owned here,
-   * next to the constants that define it.
+   * (NZ0..NZ15 or NZS0..NZS15) rather than a drum selector or pitched note.
+   * Keeps the encoding owned here, next to the constants that define it.
    *
    * @param midi a note's midi value
    * @return whether it decodes to a raw noise period
    */
   public static boolean isRawNoise(int midi) {
-    return midi >= NZ_BASE && midi < NZ_BASE + 16;
+    return midi >= NZ_BASE && midi < NZ_SHORT_BASE + 16;
+  }
+
+  /** True if a raw noise value selects the metallic short mode. */
+  public static boolean isShortNoise(int midi) {
+    return midi >= NZ_SHORT_BASE && isRawNoise(midi);
+  }
+
+  /** The 0..15 hardware period index of a raw noise value. */
+  public static int noisePeriodOf(int midi) {
+    return (midi - NZ_BASE) % 16;
   }
 
   /* === SPECIAL: REST === */

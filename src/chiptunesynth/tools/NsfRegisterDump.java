@@ -22,13 +22,20 @@ import java.nio.file.Paths;
  *   p2 period, p2 volume, p2 duty, p2 phase resets,
  *   triangle period, triangle on (0/1),
  *   noise period index (0-15), noise volume, noise short mode (0/1),
- *   DMC writes, other hardware units used (S = sweep, E = envelope)
+ *   noise restarts, noise envelope period (-1 when the volume is constant),
+ *   DMC writes, sweep units used
  * </pre>
  * A pulse plays at CPU / (16 * (period + 1)) Hz and a triangle at
  * CPU / (32 * (period + 1)) Hz. Volume 0 means the channel is silent.
  *
+ * The chip can also change the volume or stop a note by itself. Its frame
+ * counter clocks the envelopes and the triangle's linear counter 4 times per
+ * frame, and the length counters 2 times per frame. The tool models these, and
+ * reports the state at the end of each frame.
+ *
  * Limits: no expansion chips and no illegal opcodes. The tool stops with an
- * error when a file needs one of them, so the output is never silently wrong.
+ * error when a file needs one of them. The sweep unit and the DMC are not
+ * modeled, but the last two columns show if a song uses them.
  *
  * Usage: NsfRegisterDump file.nsf song(1-based) frames
  */
@@ -50,8 +57,34 @@ public class NsfRegisterDump {
 
   /* === APU CAPTURE === */
   private final int[] apu = new int[0x18];
-  private final int[] resets = new int[2];
+  private final int[] resets = new int[4];      // writes that restart a note
   private int dmcWrites;
+
+  // hardware units. index = channel: 0 and 1 pulse, 2 triangle, 3 noise
+  private static final int[] LENGTHS = {
+      10, 254, 20, 2, 40, 4, 80, 6, 160, 8, 60, 10, 14, 12, 26, 14,
+      12, 16, 24, 18, 48, 20, 96, 22, 192, 24, 72, 26, 16, 28, 32, 30};
+  private final int[] length = new int[4];
+  private final boolean[] envStart = new boolean[4];
+  private final int[] envDivider = new int[4];
+  private final int[] envLevel = new int[4];
+  private int linear;
+  private boolean linearReload;
+
+  /** The state of the chip at the end of one frame. */
+  public static final class Frame {
+    public final int[] period = new int[2];
+    public final int[] volume = new int[2];
+    public final int[] duty = new int[2];
+    public final int[] restarts = new int[2];
+    public int triPeriod;
+    public boolean triOn;
+    public int noisePeriod, noiseVolume, noiseRestarts;
+    public int noiseEnvelope;       // envelope period, or -1 = constant volume
+    public boolean noiseShort;
+    public int dmcWrites;
+    public String sweeps;
+  }
 
   public static void main(String[] args) throws IOException {
     if (args.length != 3) {
@@ -86,6 +119,27 @@ public class NsfRegisterDump {
 
   /** Play one song from the start and print one line per frame. */
   public void dump(int song, int frames, PrintStream out) {
+    out.println("frame,p1per,p1vol,p1duty,p1rst,p2per,p2vol,p2duty,p2rst,"
+        + "triper,trion,noiper,noivol,noishort,noirst,noienv,dmc,sweep");
+    int k = 0;
+    for (Frame f : capture(song, frames)) {
+      StringBuilder line = new StringBuilder().append(k++);
+      for (int p = 0; p < 2; p++) {
+        line.append(',').append(f.period[p]).append(',').append(f.volume[p])
+            .append(',').append(f.duty[p]).append(',').append(f.restarts[p]);
+      }
+      line.append(',').append(f.triPeriod).append(',').append(f.triOn ? 1 : 0)
+          .append(',').append(f.noisePeriod).append(',').append(f.noiseVolume)
+          .append(',').append(f.noiseShort ? 1 : 0)
+          .append(',').append(f.noiseRestarts)
+          .append(',').append(f.noiseEnvelope)
+          .append(',').append(f.dmcWrites).append(',').append(f.sweeps);
+      out.println(line);
+    }
+  }
+
+  /** Play one song from the start and return the chip state of each frame. */
+  public Frame[] capture(int song, int frames) {
     if (song < 1 || song > songs) {
       throw new IllegalArgumentException("song must be 1.." + songs);
     }
@@ -93,19 +147,31 @@ public class NsfRegisterDump {
     a = song - 1;
     x = 0;                                 // NTSC
     call(initAddr);
-    out.println("frame,p1per,p1vol,p1duty,p1rst,p2per,p2vol,p2duty,p2rst,"
-        + "triper,trion,noiper,noivol,noishort,dmc,units");
+    Frame[] out = new Frame[frames];
     for (int f = 0; f < frames; f++) {
-      resets[0] = resets[1] = dmcWrites = 0;
+      java.util.Arrays.fill(resets, 0);
+      dmcWrites = 0;
       call(playAddr);
-      out.println(f + "," + pulse(0) + "," + pulse(1) + "," + triangle()
-          + "," + noise() + "," + dmcWrites + "," + units());
+      for (int quarter = 1; quarter <= 4; quarter++) {
+        clockEnvelopes();
+        if (quarter % 2 == 0) {
+          clockLengths();
+        }
+      }
+      out[f] = snapshot();
     }
+    return out;
   }
 
   private void reset() {
     java.util.Arrays.fill(mem, 0);
     java.util.Arrays.fill(apu, 0);
+    java.util.Arrays.fill(length, 0);
+    java.util.Arrays.fill(envStart, false);
+    java.util.Arrays.fill(envDivider, 0);
+    java.util.Arrays.fill(envLevel, 0);
+    linear = 0;
+    linearReload = false;
     if (banked) {
       for (int slot = 0; slot < 8; slot++) {
         mapBank(slot, file[0x70 + slot] & 0xFF);
@@ -132,38 +198,85 @@ public class NsfRegisterDump {
     }
   }
 
-  /* === APU VIEW === */
+  /* === APU UNITS === */
 
-  private boolean enabled(int channel) {
-    return (apu[0x15] >> channel & 1) != 0;
+  // this bit stops the length counter, and it also makes the envelope loop
+  private boolean halted(int channel) {
+    return (apu[4 * channel] & (channel == 2 ? 0x80 : 0x20)) != 0;
   }
 
-  private String pulse(int k) {
-    int r = 4 * k;
-    int period = apu[r + 2] | (apu[r + 3] & 7) << 8;
-    // the hardware mutes a pulse when its period is below 8
-    int volume = enabled(k) && period >= 8 ? apu[r] & 15 : 0;
-    return period + "," + volume + "," + (apu[r] >> 6) + "," + resets[k];
-  }
-
-  private String triangle() {
-    int period = apu[0x0A] | (apu[0x0B] & 7) << 8;
-    boolean on = enabled(2) && (apu[0x08] & 0x7F) != 0;
-    return period + "," + (on ? 1 : 0);
-  }
-
-  private String noise() {
-    return (apu[0x0E] & 15) + "," + (enabled(3) ? apu[0x0C] & 15 : 0) + ","
-        + (apu[0x0E] >> 7);
-  }
-
-  private String units() {
-    String s = "";
-    for (int k = 0; k < 2; k++) {
-      s += (apu[4 * k + 1] & 0x80) != 0 && (apu[4 * k + 1] & 7) != 0 ? "S" : "";
-      s += (apu[4 * k] & 0x10) == 0 ? "E" : "";
+  private void clockEnvelopes() {
+    for (int ch = 0; ch < 4; ch++) {
+      if (ch == 2) {
+        continue;
+      }
+      if (envStart[ch]) {
+        envStart[ch] = false;
+        envLevel[ch] = 15;
+        envDivider[ch] = apu[4 * ch] & 15;
+      } else if (envDivider[ch] > 0) {
+        envDivider[ch]--;
+      } else {
+        envDivider[ch] = apu[4 * ch] & 15;
+        if (envLevel[ch] > 0) {
+          envLevel[ch]--;
+        } else if (halted(ch)) {
+          envLevel[ch] = 15;
+        }
+      }
     }
-    return s + ((apu[0x0C] & 0x10) == 0 ? "E" : "");
+    if (linearReload) {
+      linear = apu[8] & 0x7F;
+    } else if (linear > 0) {
+      linear--;
+    }
+    if (!halted(2)) {
+      linearReload = false;
+    }
+  }
+
+  private void clockLengths() {
+    for (int ch = 0; ch < 4; ch++) {
+      if (!halted(ch) && length[ch] > 0) {
+        length[ch]--;
+      }
+    }
+  }
+
+  private boolean constantVolume(int channel) {
+    return (apu[4 * channel] & 0x10) != 0;
+  }
+
+  private int volume(int channel) {
+    if (length[channel] == 0) {
+      return 0;
+    }
+    return constantVolume(channel) ? apu[4 * channel] & 15 : envLevel[channel];
+  }
+
+  private Frame snapshot() {
+    Frame f = new Frame();
+    f.sweeps = "";
+    for (int p = 0; p < 2; p++) {
+      f.period[p] = apu[4 * p + 2] | (apu[4 * p + 3] & 7) << 8;
+      // the hardware mutes a pulse when its period is below 8
+      f.volume[p] = f.period[p] >= 8 ? volume(p) : 0;
+      f.duty[p] = apu[4 * p] >> 6;
+      f.restarts[p] = resets[p];
+      int sweep = apu[4 * p + 1];
+      if ((sweep & 0x80) != 0 && (sweep & 7) != 0) {
+        f.sweeps += p + 1;
+      }
+    }
+    f.triPeriod = apu[0x0A] | (apu[0x0B] & 7) << 8;
+    f.triOn = length[2] > 0 && linear > 0;
+    f.noisePeriod = apu[0x0E] & 15;
+    f.noiseShort = (apu[0x0E] & 0x80) != 0;
+    f.noiseVolume = volume(3);
+    f.noiseRestarts = resets[3];
+    f.noiseEnvelope = constantVolume(3) ? -1 : apu[0x0C] & 15;
+    f.dmcWrites = dmcWrites;
+    return f;
   }
 
   /* === MEMORY === */
@@ -182,8 +295,14 @@ public class NsfRegisterDump {
       mem[at & 0x7FF] = val;
     } else if (at >= 0x4000 && at <= 0x4017) {
       apu[at - 0x4000] = val;
-      if (at == 0x4003 || at == 0x4007) {
-        resets[(at - 0x4000) / 4]++;
+      if (at < 0x4010 && at % 4 == 3) {
+        restartNote((at - 0x4000) / 4, val);
+      } else if (at == 0x4015) {
+        for (int ch = 0; ch < 4; ch++) {
+          if ((val >> ch & 1) == 0) {
+            length[ch] = 0;                // a disabled channel is silent
+          }
+        }
       }
       if (at >= 0x4010 && at <= 0x4013) {
         dmcWrites++;
@@ -192,6 +311,19 @@ public class NsfRegisterDump {
       mapBank(at - 0x5FF8, val);
     } else if (at >= 0x6000 && at < 0x8000) {
       mem[at] = val;
+    }
+  }
+
+  // a write to the last register of a channel restarts its note
+  private void restartNote(int channel, int val) {
+    resets[channel]++;
+    if ((apu[0x15] >> channel & 1) != 0) {
+      length[channel] = LENGTHS[val >> 3];
+    }
+    if (channel == 2) {
+      linearReload = true;
+    } else {
+      envStart[channel] = true;
     }
   }
 

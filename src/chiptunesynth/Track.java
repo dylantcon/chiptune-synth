@@ -281,6 +281,61 @@ public class Track {
   }
 
   /**
+   * Add triangle register rows: {period, step, frames}. This works like
+   * {@link #addRegs}, but the triangle has no volume and no duty. Period 0 is
+   * a rest.
+   *
+   * @param rows rows of {period, step, frames}
+   * @return this track
+   */
+  public Track addTriRegs(int[][] rows) {
+    for (int[] r : rows) {
+      if (r.length != 3) {
+        throw new IllegalArgumentException(
+            "addTriRegs rows are {period, step, frames}");
+      }
+      if (r[0] == 0) {
+        notes.add(Note.rest(r[2]));
+      } else {
+        // the triangle divides the clock by 32 and a pulse divides it by 16,
+        // so this pulse period has the same pitch
+        int pulsePeriod = 2 * (r[0] + 1) - 1;
+        int midi = (int) Math.round(Effect.midiOfPeriod(pulsePeriod));
+        notes.add(new Note(midi, r[2], 1.0, 0.5, ChiptuneSong.SOSTENUTO,
+                Effect.NONE.withPeriod(pulsePeriod, 2 * r[1])));
+      }
+    }
+    return this;
+  }
+
+  /**
+   * Add noise register rows: {noise, frames, volume, envelope}. The noise
+   * value is NZ0-NZ15, or NZS0-NZS15 for the metallic short mode. Volume is
+   * 0-15 and 0 is a rest. Envelope 0 holds the volume. Envelope n uses the
+   * chip's own fade, which drops one volume step every n / 240 seconds.
+   *
+   * @param volUnit amplitude per hardware volume step
+   * @param rows    rows of {noise, frames, volume, envelope}
+   * @return this track
+   */
+  public Track addNoiseRegs(double volUnit, int[][] rows) {
+    for (int[] r : rows) {
+      if (r.length != 4) {
+        throw new IllegalArgumentException(
+            "addNoiseRegs rows are {noise, frames, volume, envelope}");
+      }
+      if (r[2] == 0) {
+        notes.add(Note.rest(r[1]));
+      } else {
+        double decay = r[3] == 0 ? ChiptuneSong.SOSTENUTO
+                : 240.0 / (r[2] * r[3]);
+        notes.add(new Note(r[0], r[1], r[2] * volUnit, 0.5, decay));
+      }
+    }
+    return this;
+  }
+
+  /**
    * Add a chromatic run from one pitch to another (inclusive), each step
    * lasting the same number of frames  the tracker-driver "rip" that
    * sweeps into a target note. Direction follows the endpoints.

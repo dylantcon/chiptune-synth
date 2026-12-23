@@ -348,8 +348,8 @@ public class ChiptuneSynth implements Runnable {
               // note: SOSTENUTO lets the volume column BE the envelope (as every
               // voice does), while a positive decay (NOISE_DECAY) makes a
               // self-shaping percussive one-shot for a hand-placed hit.
-              noi.noteOnPeriod(nd.midi - ChiptuneSong.NZ_BASE, nd.volume,
-                      nd.decay, false);
+              noi.noteOnPeriod(ChiptuneSong.noisePeriodOf(nd.midi), nd.volume,
+                      nd.decay, ChiptuneSong.isShortNoise(nd.midi));
             } else if (nd.decay == ChiptuneSong.SOSTENUTO) {
               // pitched noise, held: raw LFSR at the note's pitch with no
               // decay. Back-to-back notes re-attack seamlessly (the LFSR and
