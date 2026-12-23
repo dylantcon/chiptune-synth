@@ -37,8 +37,9 @@ import chiptunesynth.Track;
  *                   low root poke or a 40% ghost; the channel never rests.
  *                   Pulse 2 shadows a third below and bounces its root.
  *                   Only the LOW roots move: C | C, then Bb | Ab per pair
- *                   of cells. The kit drops out; the triangle re-strikes a
- *                   held root on a loose clave whose long hold wanders.
+ *                   of cells. Noise and triangle carry the section as one
+ *                   machine: a low-thump groove over root 16ths that never
+ *                   stop.
  *   CODA   4 bars   the hook figure spread wide: lead at C3-C4, pulse 2
  *                   doubling an octave up, bass dropping to whole-note
  *                   C2 C2 Bb1 Ab1 slides. Ab resolves back to the hook's C.
@@ -50,7 +51,9 @@ import chiptunesynth.Track;
  *   HOOK   pulse 2 becomes a 3-sixteenth echo of the lead (Track.echoOf),
  *          the lead's duty fattens 0.205 -> 0.35 at a slightly relaxed
  *          volume (the era's "second verse, bigger instrument" switch),
- *          bass octave-pumps, drums go four-on-the-floor -> full backbeat.
+ *          bass octave-pumps, drums go from kick-snare quarters to a full
+ *          backbeat. The drums echo in both passes: each hit repeats on
+ *          the next 16ths and fades, like Wise's melody echo.
  *   TURN   descending tom fill instead of the snare build.
  *   CHUG   already at full tilt (the build-up belongs to pass 1), pulse 2
  *          plays C-minor arp stabs (withArp 0,3,7) on the off-beats, and
@@ -96,6 +99,20 @@ public class SurfCitySong implements ChiptuneSong {
   private static final double TOM_VOL   = 0.65;
 
   private static final int HIT = T;              // 3-frame drum hit
+
+  // Wise's own drum sounds are very short bursts of raw noise. Our kit plays
+  // the main hits, and these play the echoes and the notes between them.
+  private static final int THUMP = NZ14;         // low, under the kick
+  private static final int CRACK = NZ8;          // the body of his snare
+  private static final int TICK  = NZ2;          // bright, like a closed hat
+
+  private static final double THUMP_VOL = 0.90;
+  private static final double TICK_VOL  = 0.45;
+  private static final double BURST_DECAY = 40;  // silent after 1/40 second
+
+  // the original fades each hook hit over three 16ths: volume 7, then 4, 2, 1.
+  // these are lifted to sit next to our louder pulses.
+  private static final double[] DRUM_ECHO = {0.54, 0.27, 0.14};
 
   /* === ARTICULATION ===
    * The rip's feel is a stab on every note: ~5 frames of tone, the rest of
@@ -510,10 +527,8 @@ public class SurfCitySong implements ChiptuneSong {
     return t;
   }
 
-  // the build-up's engine: no silent off-beats  a driving eighth-note pump
-  // with an octave pop, the Bb dip, and the Eb-F walk. The sparser
-  // chugBassBar stays under the call & response, where the dialogue needs
-  // the room; here the bass is the hype.
+  // the build-up's engine: no silent off-beats. a driving eighth-note pump
+  // with an octave pop, the Bb dip, and the Eb-F walk.
   private static void chugBassDriveBar(Track t, int root) {
     int[] line = {root, root, root + 12, root,
                   root - 2, root, root + 3, root + 5};
@@ -531,43 +546,21 @@ public class SurfCitySong implements ChiptuneSong {
     }
   }
 
-  /* CNR triangle, from the export: a held root re-struck on a loose clave,
-   * transcribed bar-for-bar. The long hold WANDERS  beats 3-4 in the first
-   * call bar, beats 1-3 in the cell-2 answer  and that wander is the feel;
-   * don't regularize it. Roots follow the cells: C3 | C3, Bb3 | Ab3. */
-
-  private static final int[][] CNR_BASS_SLOTS = {
-    {0, 3, 5, 8, 10, 15},                // cell 1 call    (C3)
-    {1, 3, 6, 8, 11, 13, 15},            // cell 1 answer  (C3)
-    {0, 4, 7, 9, 11, 14},                // cell 2 call    (Bb3)
-    {0, 2, 10, 12, 14},                  // cell 2 answer  (Ab3)  big hold
-    {0, 1, 3, 5, 8, 13, 15},             // cell 3 call    (C3)
-    {1, 4, 6, 8, 11},                    // cell 3 answer  (C3)
-    {0, 2, 4, 7, 9, 12, 14},             // cell 4 call    (Bb3)
-    {0, 5, 7, 10, 12, 15},               // cell 4 answer  (Ab3)
-  };
+  /* CNR triangle, from the cartridge: one short root stab on every 16th, with
+   * no gaps for the whole section. Each stab is half tone and half silence.
+   * It plays in the register of the original, an octave below our hook, so it
+   * joins the low thumps of the drums. */
 
   private static final int[] CNR_BASS_ROOT =
-      {C3, C3, AS3, GS3, C3, C3, AS3, GS3};
+      {C2, C2, AS2, GS2, C2, C2, AS2, GS2};
 
   private static Track bassCnr() {
     Track t = bass();
-    // each attack sustains to 3 frames shy of the next (the triangle's
-    // re-articulation gap), including across bar lines
-    int prevFrame = 0;
-    int prevPitch = CNR_BASS_ROOT[0];
-    for (int bar = 0; bar < CNR_BASS_SLOTS.length; ++bar) {
-      for (int slot : CNR_BASS_SLOTS[bar]) {
-        int frame = bar * W + slot * S;
-        if (frame == 0) {
-          continue;                      // first attack opens the section
-        }
-        t.addNotes(prevPitch, frame - prevFrame - T, R, T);
-        prevFrame = frame;
-        prevPitch = CNR_BASS_ROOT[bar];
+    for (int root : CNR_BASS_ROOT) {
+      for (int i = 0; i < 16; ++i) {
+        t.addNotes(root, T, R, T);
       }
     }
-    t.addNotes(prevPitch, 8 * W - prevFrame - T, R, T);
     return t;
   }
 
@@ -607,11 +600,47 @@ public class SurfCitySong implements ChiptuneSong {
     t.withVolume(vol).addNotes(voice, HIT, R, slot - HIT);
   }
 
-  private static void fourFloorBar(Track t) {
-    hit(t, KICK, KICK_VOL, Q);
-    hit(t, HIHAT, HIHAT_VOL, Q);
-    hit(t, KICK, KICK_VOL, Q);
-    hit(t, HIHAT, HIHAT_VOL, Q);
+  // a burst of raw noise that fades by itself, in one 16th slot
+  private static void burst(Track t, int noise, double vol) {
+    t.withDecay(BURST_DECAY);
+    hit(t, noise, vol, S);
+    t.withDecay(LEGATO);
+  }
+
+  // one beat: a kit hit on the beat, and then its three fading echoes
+  private static void echoedBeat(Track t, int voice, double vol, int echo) {
+    hit(t, voice, vol, S);
+    for (double level : DRUM_ECHO) {
+      burst(t, echo, level);
+    }
+  }
+
+  // the pass-1 hook beat, as in the original: kick, snare, kick, snare
+  private static void echoedHookBar(Track t) {
+    for (int half = 0; half < 2; ++half) {
+      echoedBeat(t, KICK, KICK_VOL, THUMP);
+      echoedBeat(t, SNARE, SNARE_VOL, CRACK);
+    }
+  }
+
+  // the pass-2 hook beat: a full backbeat with the echoes in its holes
+  private static void echoedBackbeatBar(Track t) {
+    hit(t, KICK, KICK_VOL, S);
+    burst(t, THUMP, DRUM_ECHO[0]);
+    hit(t, HIHAT, HIHAT_VOL, S);
+    burst(t, THUMP, DRUM_ECHO[2]);
+    hit(t, SNARE, SNARE_VOL, S);
+    burst(t, CRACK, DRUM_ECHO[0]);
+    hit(t, HIHAT, HIHAT_VOL, S);
+    burst(t, CRACK, DRUM_ECHO[2]);
+    hit(t, HIHAT, HIHAT_VOL, S);
+    hit(t, KICK, KICK_VOL, S);
+    hit(t, KICK, KICK_VOL, S);
+    burst(t, THUMP, DRUM_ECHO[0]);
+    hit(t, SNARE, SNARE_VOL, S);
+    burst(t, CRACK, DRUM_ECHO[0]);
+    hit(t, HIHAT, HIHAT_VOL, S);
+    burst(t, CRACK, DRUM_ECHO[2]);
   }
 
   // K . S . | hat 8ths, kick pushing on the "e of 3" and 3.5
@@ -685,24 +714,24 @@ public class SurfCitySong implements ChiptuneSong {
     }
   }
 
-  // the export drops the kit for the whole dialogue  the pulses and the
-  // triangle carry the 16ths. All that survives on noise is a bright tick
-  // into a loud boom, a pair that wanders through the section on its own
-  // ~2.5-bar cycle (transcribed positions, not bar-aligned on purpose)
+  // The CNR groove, 16th by 16th from the cartridge. The original plays every
+  // low hit with the same thump. Here our kick takes two of them (K), so the
+  // bar has weight without 9 full kicks. The hole on beat 3 is in the original.
+  //   K kick   t thump   s snare   h bright tick   . rest
+  private static final String CNR_GROOVE = "Khttshtt.tKtshth";
+
   private static void drumsCnr(Track t) {
-    t.addNotes(R, 2 * W);                          // cell 1: tacet
-    t.addNotes(R, 4);                              // cell 2 call...
-    hit(t, HIHAT, 0.33, 6);
-    hit(t, KICK, KICK_VOL, W - 10);
-    t.addNotes(R, W);                              // ...answer: tacet
-    t.addNotes(R, 52);                             // cell 3 call...
-    hit(t, HIHAT, 0.33, 6);
-    hit(t, KICK, KICK_VOL, W - 58);
-    t.addNotes(R, W);                              // ...answer: tacet
-    t.addNotes(R, W);                              // cell 4 call: tacet
-    t.addNotes(R, 10);                             // ...answer
-    hit(t, HIHAT, 0.33, 6);
-    hit(t, KICK, KICK_VOL, W - 16);
+    for (int bar = 0; bar < 8; ++bar) {
+      for (char step : CNR_GROOVE.toCharArray()) {
+        switch (step) {
+          case 'K': hit(t, KICK, KICK_VOL, S); break;
+          case 't': burst(t, THUMP, THUMP_VOL); break;
+          case 's': hit(t, SNARE, SNARE_VOL, S); break;
+          case 'h': burst(t, TICK, TICK_VOL); break;
+          default:  t.addNotes(R, S); break;
+        }
+      }
+    }
   }
 
   private static void halfTimeBar(Track t) {
@@ -730,9 +759,9 @@ public class SurfCitySong implements ChiptuneSong {
       // HOOK
       for (int bar = 0; bar < 8; ++bar) {
         if (pass == 1) {
-          fourFloorBar(t);
+          echoedHookBar(t);
         } else {
-          backbeatBar(t);
+          echoedBackbeatBar(t);
         }
       }
       // TURN
@@ -757,8 +786,7 @@ public class SurfCitySong implements ChiptuneSong {
           backbeat2Bar(t);
         }
       }
-      // CNR  the kit sits out the dialogue in both passes (the original
-      // repeats it verbatim); the accents are all that's left
+      // CNR: the same groove in both passes, as in the original
       drumsCnr(t);
       // CODA
       for (int bar = 0; bar < 3; ++bar) {
