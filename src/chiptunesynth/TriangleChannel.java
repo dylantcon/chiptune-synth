@@ -7,13 +7,18 @@ package chiptunesynth;
 /**
  * A triangle channel.
  *
- * real NES hardware steps through 32 levels; the staircase is part of the
- * distinctive character. approximate that by quantizing a continuous triangle
- * to 8 levels per half-cycle
+ * real NES hardware walks a 32-step sequence: DAC levels 0 up to 15, then 15
+ * back down to 0. the staircase is part of the distinctive character.
+ *
+ * the channel has no volume and no "off" level. a note-off only stops the
+ * walk, and the DAC keeps holding whatever level it was on. dropping to zero
+ * instead makes a loud click at the end of a bass note.
  *
  * @author dylan
  */
 class TriangleChannel {
+
+  private static final int STEPS = 32;
 
   double phase = 0;
   double freq = 0;
@@ -30,28 +35,27 @@ class TriangleChannel {
     this.freq = frequency;
   }
 
+  // stop the step sequence. sample() then holds the current level.
   void noteOff() {
     this.active = false;
   }
 
-  // the triangle has no volume envelope  it is either running at full scale or
-  // off  so its amplitude is 1 while active, matching sample()'s [-1, 1] swing.
+  // always full scale: the DAC is never disconnected, so even a stopped
+  // channel has a level for the mixer to read.
   double amplitude() {
-    return active ? 1.0 : 0.0;
+    return 1.0;
   }
 
   double sample() {
-    if (!active || freq <= 0) {
-      return 0;
+    if (active && freq > 0) {
+      phase += freq / ChiptuneSynth.SAMPLE_RATE;
+      if (phase >= 1.0) {
+        phase -= 1.0;
+      }
     }
-    phase += freq / ChiptuneSynth.SAMPLE_RATE;
-    if (phase >= 1.0) {
-      phase -= 1.0;
-    }
-    // triangle in -1..+1 phase in 0..1
-    double tri = phase < 0.5 ? phase * 4 - 1 : 3 - phase * 4;
-    // quantize to 8 levels for NES stair-step character
-    return Math.round(tri * 7) / 7.0;
+    int step = (int) (phase * STEPS);
+    int level = step < STEPS / 2 ? step : STEPS - 1 - step;   // 0..15
+    return level / 7.5 - 1.0;                                 // -1..+1
   }
-  
+
 }

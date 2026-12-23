@@ -200,7 +200,7 @@ public class ChiptuneSynth implements Runnable {
   }
 
   // advance one track by one frame. returns the note that should be sounding
-  // (or null when the track is empty, or finished and not looping). updates
+  // (a rest when finished and not looping, null when the track is empty). updates
   // the track's live state: started=true only on the frame a note
   // (re)triggers, elapsed counts frames into the note, and the portamento
   // origin (glideFrom) is captured from the previous pitch at each onset.
@@ -214,7 +214,13 @@ public class ChiptuneSynth implements Runnable {
         if (looping) {
           t.cursor = t.loopCursor();   // NSF-style: wrap past the head
         } else {
-          return null;
+          // finished: hand back one rest so the channel gets a note-off.
+          // without it the last note keeps sounding forever.
+          t.started = t.cur.midi >= 0;
+          if (t.started) {
+            t.cur = Note.rest(1);
+          }
+          return t.cur;
         }
       }
       t.cur = t.notes.get(t.cursor++);
@@ -386,7 +392,7 @@ public class ChiptuneSynth implements Runnable {
             mix = (ac * apuGain + drums) * volume;
           } else {
             mix = (p1.sample() * p1Mix + p2.sample() * p2Mix
-                    + tri.sample() * triMix + noi.sample() * noiMix
+                    + (tri.active ? tri.sample() : 0) * triMix + noi.sample() * noiMix
                     + kick.sample() * kickMix + snare.sample() * snareMix
                     + tom.sample() * tomMix) * volume;
           }
@@ -498,7 +504,9 @@ public class ChiptuneSynth implements Runnable {
     seekTrack(noiTrack, fraction);
     if (p1Track != null) {
       // keep the position counter in step with where the tracks now are
-      musicalFrame = (int) Math.round(fraction * p1Track.totalFrames());
+      // (Track.seek wraps, so a seek to the very end lands on frame 0)
+      int total = p1Track.totalFrames();
+      musicalFrame = total <= 0 ? 0 : Math.round(fraction * total) % total;
     }
     p1.noteOff();
     p2.noteOff();
