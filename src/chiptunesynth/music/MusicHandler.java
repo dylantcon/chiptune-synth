@@ -29,7 +29,8 @@ public interface MusicHandler {
     ZeldaDungeonMusicHandler.class,
     SilverSurferMusicHandler.class,
     MotherBattleMusicHandler.class,
-    HumoresqueMusicHandler.class
+    HumoresqueMusicHandler.class,
+    SiliusStage2MusicHandler.class
   };
 
   public void startMusic();
