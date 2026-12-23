@@ -27,7 +27,8 @@ public interface MusicHandler {
     DuckTalesMoonMusicHandler.class,
     WilyMusicHandler.class,
     ZeldaDungeonMusicHandler.class,
-    SilverSurferMusicHandler.class
+    SilverSurferMusicHandler.class,
+    MotherBattleMusicHandler.class
   };
 
   public void startMusic();
