@@ -309,6 +309,20 @@ public class Track {
   }
 
   /**
+   * Add sample channel rows: {sample, frames}. The sample is an index into
+   * the song's getDmcSamples(), and -1 is a rest.
+   *
+   * @param rows rows of {sample, frames}
+   * @return this track
+   */
+  public Track addSampleHits(int[][] rows) {
+    for (int[] r : rows) {
+      notes.add(r[0] < 0 ? Note.rest(r[1]) : new Note(r[0], r[1], 1.0, 0.5));
+    }
+    return this;
+  }
+
+  /**
    * Add noise register rows: {noise, frames, volume, envelope}. The noise
    * value is NZ0-NZ15, or NZS0-NZS15 for the metallic short mode. Volume is
    * 0-15 and 0 is a rest. Envelope 0 holds the volume. Envelope n uses the

@@ -21,13 +21,10 @@ package chiptunesynth;
  *   output = pulse_table[pulse1 + pulse2]
  *          + tnd_table[3*triangle + 2*noise + dmc]
  * </pre>
- * This synth is FOUR channels: two pulses, triangle, noise. The DMC (the third
- * member of the tnd group) is omitted  it is unused in these tracks and rare
- * on NA carts  so the tnd index is just {@code 3*triangle + 2*noise}. The full
- * 203-entry curve is still built so the table matches the hardware exactly; we
- * simply never index its upper (DMC) reach.
+ * The DMC is the sample channel. Most songs here do not use it, and then its
+ * level is 0.
  *
- * Channel inputs are DAC levels, 0..15. The output lands in roughly 0..1 and
+ * Channel inputs are DAC levels, 0..15, or 0..127 for the DMC. The output lands in roughly 0..1 and
  * carries a DC offset (the levels are unipolar), so the caller should DC-block
  * it before playback.
  *
@@ -64,17 +61,19 @@ public final class APUMixer {
   }
 
   /**
-   * Mix one sample from the four channel DAC levels (0..15 each). Returns the
+   * Mix one sample from the channel DAC levels (0..15, and 0..127 for the DMC). Returns the
    * raw APU output, ~0..1 with a DC offset  DC-block before playback.
    * @param p1
    * @param p2
    * @param triangle
    * @param noise
+   * @param dmc
    * @return 
    */
-  public double mix(double p1, double p2, double triangle, double noise) {
+  public double mix(double p1, double p2, double triangle, double noise,
+                    double dmc) {
     double pulseSum = clamp(p1 * gainP1 + p2 * gainP2, 0, 30);
-    double tndIndex = clamp(3 * triangle * gainTri + 2 * noise * gainNoise,
+    double tndIndex = clamp(3 * triangle * gainTri + 2 * noise * gainNoise + dmc,
         0, 202);
     return lookup(pulseTable, pulseSum) + lookup(tndTable, tndIndex);
   }

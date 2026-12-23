@@ -146,6 +146,22 @@ public interface ChiptuneSong {
   Track getDrums();
 
   /**
+   * Optional fifth channel: hits of the 2A03 sample channel. The pitch of a
+   * note is an index into {@link #getDmcSamples()}. A rest does not stop a
+   * sample. Most songs have no samples and keep this default.
+   *
+   * @return the sample track, or null
+   */
+  default Track getSampleHits() {
+    return null;
+  }
+
+  /** The samples that {@link #getSampleHits()} plays. */
+  default DmcSample[] getDmcSamples() {
+    return new DmcSample[0];
+  }
+
+  /**
    * Per-song playback-rate correction. The synth multiplies this on top of
    * the gameplay speed (level scaling / game-over slowdown), so 1.0 means
    * "play the frame durations exactly as written" and the gameplay knob is

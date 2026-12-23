@@ -23,7 +23,7 @@ import java.nio.file.Paths;
  *   triangle period, triangle on (0/1),
  *   noise period index (0-15), noise volume, noise short mode (0/1),
  *   noise restarts, noise envelope period (-1 when the volume is constant),
- *   DMC writes, sweep units used
+ *   address of a DMC sample that starts (0 = none), sweep units used
  * </pre>
  * A pulse plays at CPU / (16 * (period + 1)) Hz and a triangle at
  * CPU / (32 * (period + 1)) Hz. Volume 0 means the channel is silent.
@@ -34,8 +34,8 @@ import java.nio.file.Paths;
  * reports the state at the end of each frame.
  *
  * Limits: no expansion chips and no illegal opcodes. The tool stops with an
- * error when a file needs one of them. The sweep unit and the DMC are not
- * modeled, but the last two columns show if a song uses them.
+ * error when a file needs one of them. The sweep unit is not modeled, but
+ * the last column shows if a song uses it.
  *
  * Usage: NsfRegisterDump file.nsf song(1-based) frames
  */
@@ -58,7 +58,8 @@ public class NsfRegisterDump {
   /* === APU CAPTURE === */
   private final int[] apu = new int[0x18];
   private final int[] resets = new int[4];      // writes that restart a note
-  private int dmcWrites;
+  private int sampleStart;                       // address, 0 = no new sample
+  private double sampleFramesLeft;
 
   // hardware units. index = channel: 0 and 1 pulse, 2 triangle, 3 noise
   private static final int[] LENGTHS = {
@@ -82,7 +83,8 @@ public class NsfRegisterDump {
     public int noisePeriod, noiseVolume, noiseRestarts;
     public int noiseEnvelope;       // envelope period, or -1 = constant volume
     public boolean noiseShort;
-    public int dmcWrites;
+    public int sampleStart;         // address of a sample that starts, or 0
+    public int sampleLength, sampleRate, sampleLevel;
     public String sweeps;
   }
 
@@ -133,7 +135,7 @@ public class NsfRegisterDump {
           .append(',').append(f.noiseShort ? 1 : 0)
           .append(',').append(f.noiseRestarts)
           .append(',').append(f.noiseEnvelope)
-          .append(',').append(f.dmcWrites).append(',').append(f.sweeps);
+          .append(',').append(f.sampleStart).append(',').append(f.sweeps);
       out.println(line);
     }
   }
@@ -150,7 +152,8 @@ public class NsfRegisterDump {
     Frame[] out = new Frame[frames];
     for (int f = 0; f < frames; f++) {
       java.util.Arrays.fill(resets, 0);
-      dmcWrites = 0;
+      sampleStart = 0;
+      sampleFramesLeft--;
       call(playAddr);
       for (int quarter = 1; quarter <= 4; quarter++) {
         clockEnvelopes();
@@ -171,6 +174,7 @@ public class NsfRegisterDump {
     java.util.Arrays.fill(envDivider, 0);
     java.util.Arrays.fill(envLevel, 0);
     linear = 0;
+    sampleFramesLeft = 0;
     linearReload = false;
     if (banked) {
       for (int slot = 0; slot < 8; slot++) {
@@ -275,7 +279,10 @@ public class NsfRegisterDump {
     f.noiseVolume = volume(3);
     f.noiseRestarts = resets[3];
     f.noiseEnvelope = constantVolume(3) ? -1 : apu[0x0C] & 15;
-    f.dmcWrites = dmcWrites;
+    f.sampleStart = sampleStart;
+    f.sampleLength = apu[0x13] * 16 + 1;
+    f.sampleRate = apu[0x10] & 15;
+    f.sampleLevel = apu[0x11] & 0x7F;
     return f;
   }
 
@@ -298,20 +305,40 @@ public class NsfRegisterDump {
       if (at < 0x4010 && at % 4 == 3) {
         restartNote((at - 0x4000) / 4, val);
       } else if (at == 0x4015) {
+        if ((val & 0x10) == 0) {
+          sampleFramesLeft = 0;
+        } else if (sampleFramesLeft <= 0) {
+          startSample();
+        }
         for (int ch = 0; ch < 4; ch++) {
           if ((val >> ch & 1) == 0) {
             length[ch] = 0;                // a disabled channel is silent
           }
         }
       }
-      if (at >= 0x4010 && at <= 0x4013) {
-        dmcWrites++;
-      }
     } else if (banked && at >= 0x5FF8 && at <= 0x5FFF) {
       mapBank(at - 0x5FF8, val);
     } else if (at >= 0x6000 && at < 0x8000) {
       mem[at] = val;
     }
+  }
+
+  private void startSample() {
+    if ((apu[0x10] & 0x80) != 0) {
+      throw new IllegalStateException("looping DMC samples are not supported");
+    }
+    sampleStart = 0xC000 + apu[0x12] * 64;
+    double steps = (apu[0x13] * 16 + 1) * 8;
+    sampleFramesLeft = steps * 60 / 4000;        // slowest rate, about 4 kHz
+  }
+
+  /** Bytes of a DMC sample as hexadecimal text. Call after capture. */
+  public String sampleHex(int address, int size) {
+    StringBuilder s = new StringBuilder();
+    for (int k = 0; k < size; k++) {
+      s.append(String.format("%02X", mem[address + k & 0xFFFF]));
+    }
+    return s.toString();
   }
 
   // a write to the last register of a channel restarts its note

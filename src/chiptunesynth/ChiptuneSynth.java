@@ -55,8 +55,11 @@ public class ChiptuneSynth implements Runnable {
   private final KickVoice kick = new KickVoice();
   private final SnareVoice snare = new SnareVoice();
   private final TomVoice tom = new TomVoice();
+  private final DmcChannel dmc = new DmcChannel();
 
   private Track p1Track, p2Track, triTrack, noiTrack;
+  private Track dmcTrack;                // optional, null in most songs
+  private DmcSample[] dmcSamples = {};
   private boolean looping = true;
   private volatile boolean running = false;
 
@@ -83,7 +86,7 @@ public class ChiptuneSynth implements Runnable {
   private final java.util.List<ChiptuneSynthListener> listeners =
       new java.util.concurrent.CopyOnWriteArrayList<>();
 
-  // per channel mixing weights (LINEAR fallback path only  see useApuMixer)
+  // per channel mixing weights (LINEAR fallback path only, no samples  see useApuMixer)
   private final double p1Mix = 0.25;
   private final double p2Mix = 0.25;
   private final double triMix = 0.30;
@@ -147,6 +150,8 @@ public class ChiptuneSynth implements Runnable {
     this.p2Track = p2;
     this.triTrack = triangle;
     this.noiTrack = noise;
+    this.dmcTrack = null;
+    dmc.stop();
 
     if (p1Track != null) {
       p1Track.reset();
@@ -182,8 +187,10 @@ public class ChiptuneSynth implements Runnable {
             song.getBass(),
             song.getDrums()
     );
+    this.dmcSamples = song.getDmcSamples();
+    this.dmcTrack = song.getSampleHits();
     this.tempoScale = song.getTempoScale();
-    // one loop point stamped onto all four tracks: the channels wrap
+    // one loop point stamped onto every track: the channels wrap
     // together by construction (a per-track point could never drift less
     // than a whole loop out of alignment)
     int loopStart = song.getLoopStartFrames();
@@ -191,6 +198,7 @@ public class ChiptuneSynth implements Runnable {
     if (p2Track != null) p2Track.setLoopStart(loopStart);
     if (triTrack != null) triTrack.setLoopStart(loopStart);
     if (noiTrack != null) noiTrack.setLoopStart(loopStart);
+    if (dmcTrack != null) dmcTrack.setLoopStart(loopStart);
     return this;
   }
 
@@ -363,6 +371,10 @@ public class ChiptuneSynth implements Runnable {
               tom.trigger(midiToFreq(nd.midi), nd.volume);
             }
           }
+          Note ns = advance(dmcTrack);
+          if (ns != null && dmcTrack.started && ns.midi >= 0) {
+            dmc.trigger(dmcSamples[ns.midi]);
+          }
           kick.tickFrame();    // advance each percussion voice's envelope @60hz
           snare.tickFrame();
           tom.tickFrame();
@@ -377,7 +389,7 @@ public class ChiptuneSynth implements Runnable {
           }
           double mix;
           if (useApuMixer) {
-            // NES non-linear mix of the four tone channels. sample() must be
+            // NES non-linear mix of the hardware channels. sample() must be
             // called once each (it advances the envelope); amplitude() then
             // reports the level that sample used, so levelOf can recover the
             // 0..15 DAC value the hardware mixer would see.
@@ -385,7 +397,8 @@ public class ChiptuneSynth implements Runnable {
                 APUMixer.levelOf(p1.sample(), p1.amplitude()),
                 APUMixer.levelOf(p2.sample(), p2.amplitude()),
                 APUMixer.levelOf(tri.sample(), tri.amplitude()),
-                APUMixer.levelOf(noi.sample(), noi.amplitude()));
+                APUMixer.levelOf(noi.sample(), noi.amplitude()),
+                dmc.level());
             // DC-block the unipolar APU output into a bipolar AC signal
             double ac = apu - dcX1 + DC_R * dcY1;
             dcX1 = apu;
@@ -461,6 +474,7 @@ public class ChiptuneSynth implements Runnable {
     if (p2Track != null) p2Track.reset();
     if (triTrack != null) triTrack.reset();
     if (noiTrack != null) noiTrack.reset();
+    if (dmcTrack != null) dmcTrack.reset();
     musicalFrame = 0;
   }
 
@@ -505,6 +519,7 @@ public class ChiptuneSynth implements Runnable {
     seekTrack(p2Track, fraction);
     seekTrack(triTrack, fraction);
     seekTrack(noiTrack, fraction);
+    seekTrack(dmcTrack, fraction);
     if (p1Track != null) {
       // keep the position counter in step with where the tracks now are
       // (Track.seek wraps, so a seek to the very end lands on frame 0)
@@ -515,6 +530,7 @@ public class ChiptuneSynth implements Runnable {
     p2.noteOff();
     tri.noteOff();
     noi.noteOff();
+    dmc.stop();
   }
 
   // fraction of each track's own length: identical for an aligned song, and
