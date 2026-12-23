@@ -31,7 +31,8 @@ import java.nio.file.Paths;
  * The chip can also change the volume or stop a note by itself. Its frame
  * counter clocks the envelopes and the triangle's linear counter 4 times per
  * frame, and the length counters 2 times per frame. The tool models these, and
- * reports the state at the end of each frame.
+ * reports the state in the middle of each frame. The end of the frame is too
+ * late: some drivers play drum hits that last less than one frame.
  *
  * Limits: no expansion chips and no illegal opcodes. The tool stops with an
  * error when a file needs one of them. The sweep unit is not modeled, but
@@ -72,7 +73,7 @@ public class NsfRegisterDump {
   private int linear;
   private boolean linearReload;
 
-  /** The state of the chip at the end of one frame. */
+  /** The state of the chip in the middle of one frame. */
   public static final class Frame {
     public final int[] period = new int[2];
     public final int[] volume = new int[2];
@@ -160,8 +161,10 @@ public class NsfRegisterDump {
         if (quarter % 2 == 0) {
           clockLengths();
         }
+        if (quarter == 2) {
+          out[f] = snapshot();
+        }
       }
-      out[f] = snapshot();
     }
     return out;
   }

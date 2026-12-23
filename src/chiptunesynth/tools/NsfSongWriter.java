@@ -206,10 +206,6 @@ public class NsfSongWriter {
             && sameNoise(f, frames[end]) && frames[end].noiseRestarts == 0) {
           end++;
         }
-        int stepsPerFrame = 4 / (f.noiseEnvelope + 1);
-        boolean tail = end < to && frames[end].noiseVolume == 0
-            && frames[end - 1].noiseVolume <= stepsPerFrame;
-        end += tail ? 1 : 0;
         out.add(row(name, end - i, 15, f.noiseEnvelope + 1));
         continue;
       }
