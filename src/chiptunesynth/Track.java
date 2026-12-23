@@ -11,6 +11,9 @@ import java.util.List;
 public class Track {
 
   public final List<Note> notes = new ArrayList<>();
+  // the four duty cycles of the 2A03, by register value
+  private static final double[] DUTY = {0.125, 0.25, 0.50, 0.75};
+
   int cursor = 0;
   int framesLeft = 0;
 
@@ -241,6 +244,37 @@ public class Track {
       } else {
         withVolume(s[2] * volUnit);
         addNotes(s[0], s[1]);
+      }
+    }
+    return this;
+  }
+
+  /**
+   * Add pulse register rows: {period, step, frames, volume, duty}. The values
+   * are what a music driver writes to the 2A03. The period starts at
+   * {@code period} and moves by {@code step} on every frame, so one row can
+   * hold a whole slide or half a vibrato cycle. Volume is 0-15 and 0 is a
+   * rest. Duty is the register value 0-3 (12.5%, 25%, 50%, 75%).
+   *
+   * These notes are tuned by the period, so withTranspose has no effect on
+   * them. Rows do not fade, because the volume column is the envelope.
+   *
+   * @param volUnit amplitude per hardware volume step
+   * @param rows    rows of {period, step, frames, volume, duty}
+   * @return this track
+   */
+  public Track addRegs(double volUnit, int[][] rows) {
+    for (int[] r : rows) {
+      if (r.length != 5) {
+        throw new IllegalArgumentException(
+            "addRegs rows are {period, step, frames, volume, duty}");
+      }
+      if (r[3] == 0) {
+        notes.add(Note.rest(r[2]));
+      } else {
+        int midi = (int) Math.round(Effect.midiOfPeriod(r[0]));
+        notes.add(new Note(midi, r[2], r[3] * volUnit, DUTY[r[4]],
+                ChiptuneSong.SOSTENUTO, Effect.NONE.withPeriod(r[0], r[1])));
       }
     }
     return this;

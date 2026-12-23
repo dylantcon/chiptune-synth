@@ -23,6 +23,11 @@ package chiptunesynth;
  *                needs no previous pitch. One 2A03 period step is a
  *                pitch-dependent fraction of a semitone, so the converter bakes
  *                the already-resolved semitone value in here.
+ *  - period    : tune the note by the 2A03 period register, and move that
+ *                register by a fixed step on every frame. This is how real
+ *                drivers bend pitch. Vibrato is a few steps up and then a few
+ *                steps down, and a slide is one long ramp. A note name can
+ *                only hit whole semitones, so it turns these bends into stairs.
  *  - swell     : a parabolic AMPLITUDE contour  soft fade in to a peak and
  *                back down. This is the one non-pitch tool here; it's what a
  *                "pad" needs. A flat-topped square that just switches on at
@@ -43,9 +48,12 @@ package chiptunesynth;
  */
 public final class Effect {
 
+  // marks a note that is tuned by its midi number, not by a chip period
+  private static final int NO_PERIOD = -1;
+
   /** The do-nothing effect. Every existing note defaults to this. */
   public static final Effect NONE =
-          new Effect(null, 1, 0, 0, 0, 0, 0, 0, false, 0);
+          new Effect(null, 1, 0, 0, 0, 0, 0, 0, false, 0, NO_PERIOD, 0);
 
   final int[]  arpSemis;    // semitone offsets cycled for a fake chord; null=off
   final int    arpSpeed;    // frames per arp step (1 = swap every frame)
@@ -57,10 +65,12 @@ public final class Effect {
   final int    penvFrames;  // ...ramping linearly to 0 across this many frames
   final boolean swell;      // parabolic amplitude envelope across the note
   final double detuneSemis; // constant pitch offset, semitones (fine pitch/Pxx)
+  final int    period;      // 2A03 pulse period register, or NO_PERIOD
+  final int    periodStep;  // added to the period on every frame
 
   private Effect(int[] arp, int arpSpeed, double vibSemis, double vibHz,
                  int vibDelay, int slideFrames, double penvStart, int penvFrames,
-                 boolean swell, double detuneSemis) {
+                 boolean swell, double detuneSemis, int period, int periodStep) {
     this.arpSemis = arp;
     this.arpSpeed = arpSpeed;
     this.vibSemis = vibSemis;
@@ -71,30 +81,36 @@ public final class Effect {
     this.penvFrames = penvFrames;
     this.swell = swell;
     this.detuneSemis = detuneSemis;
+    this.period = period;
+    this.periodStep = periodStep;
   }
 
   /** Fake-chord arpeggio: e.g. withArp(0,4,7) = a major triad on one channel. */
   public Effect withArp(int... semis) {
     return new Effect(semis, arpSpeed, vibSemis, vibHz, vibDelay,
-            slideFrames, penvStart, penvFrames, swell, detuneSemis);
+            slideFrames, penvStart, penvFrames, swell, detuneSemis,
+            period, periodStep);
   }
 
   /** Frames per arp step. 1 (default) = the classic shimmer; 2-3 = chunkier. */
   public Effect withArpSpeed(int framesPerStep) {
     return new Effect(arpSemis, Math.max(1, framesPerStep), vibSemis, vibHz,
-            vibDelay, slideFrames, penvStart, penvFrames, swell, detuneSemis);
+            vibDelay, slideFrames, penvStart, penvFrames, swell, detuneSemis,
+            period, periodStep);
   }
 
   /** Vibrato: depth in semitones, rate in Hz, delay in frames before onset. */
   public Effect withVibrato(double semis, double hz, int delayFrames) {
     return new Effect(arpSemis, arpSpeed, semis, hz, delayFrames,
-            slideFrames, penvStart, penvFrames, swell, detuneSemis);
+            slideFrames, penvStart, penvFrames, swell, detuneSemis,
+            period, periodStep);
   }
 
   /** Portamento: glide from the previous note's pitch over this many frames. */
   public Effect withSlide(int frames) {
     return new Effect(arpSemis, arpSpeed, vibSemis, vibHz, vibDelay,
-            Math.max(0, frames), penvStart, penvFrames, swell, detuneSemis);
+            Math.max(0, frames), penvStart, penvFrames, swell, detuneSemis,
+            period, periodStep);
   }
 
   /**
@@ -104,7 +120,8 @@ public final class Effect {
    */
   public Effect withPitchEnv(double startSemis, int frames) {
     return new Effect(arpSemis, arpSpeed, vibSemis, vibHz, vibDelay,
-            slideFrames, startSemis, Math.max(0, frames), swell, detuneSemis);
+            slideFrames, startSemis, Math.max(0, frames), swell, detuneSemis,
+            period, periodStep);
   }
 
   /**
@@ -115,7 +132,38 @@ public final class Effect {
    */
   public Effect withDetune(double semis) {
     return new Effect(arpSemis, arpSpeed, vibSemis, vibHz, vibDelay,
-            slideFrames, penvStart, penvFrames, swell, semis);
+            slideFrames, penvStart, penvFrames, swell, semis,
+            period, periodStep);
+  }
+
+  /**
+   * Tune the note by the pulse period register instead of its midi number.
+   * On frame f the register holds {@code start + step * f}. A larger period is
+   * a lower pitch, so a positive step bends down. The other pitch effects
+   * still add on top.
+   *
+   * @param start period register value on the first frame (11 bits)
+   * @param step  change per frame; 0 holds the pitch
+   */
+  public Effect withPeriod(int start, int step) {
+    return new Effect(arpSemis, arpSpeed, vibSemis, vibHz, vibDelay,
+            slideFrames, penvStart, penvFrames, swell, detuneSemis,
+            start, step);
+  }
+
+  boolean hasPeriod() {
+    return period != NO_PERIOD;
+  }
+
+  // midi pitch of the period register at frame f of the note
+  double periodMidi(int f) {
+    return midiOfPeriod(period + periodStep * f);
+  }
+
+  // a pulse plays at CPU / (16 * (period + 1)) Hz
+  static double midiOfPeriod(int period) {
+    double hz = NoiseChannel.CPU_HZ / (16.0 * (Math.max(0, period) + 1));
+    return 69 + 12 * Math.log(hz / 440.0) / Math.log(2);
   }
 
   /**
@@ -127,7 +175,8 @@ public final class Effect {
    */
   public Effect withSwell() {
     return new Effect(arpSemis, arpSpeed, vibSemis, vibHz, vibDelay,
-            slideFrames, penvStart, penvFrames, true, detuneSemis);
+            slideFrames, penvStart, penvFrames, true, detuneSemis,
+            period, periodStep);
   }
 
   /**

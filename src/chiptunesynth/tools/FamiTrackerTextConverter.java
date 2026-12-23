@@ -370,7 +370,9 @@ public class FamiTrackerTextConverter {
           // raw mode: encode the true NES period index (NZ_BASE + p) so the
           // synth clocks the real LFSR; default mode buckets onto KICK/SNARE/
           // HIHAT. Either way the original nibble rides along in the comment.
-          curMidi = rawNoise ? NZ_BASE + p : noiseBucket(p);
+          // FamiTracker counts noise from dark (0) to bright (F). the chip's
+          // period register counts the other way.
+          curMidi = rawNoise ? NZ_BASE + 15 - p : noiseBucket(p);
           curComment = "noise " + note.charAt(0);
         } else {
           curMidi = midiOf(note);

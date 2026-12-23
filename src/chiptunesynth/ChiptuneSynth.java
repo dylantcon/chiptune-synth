@@ -250,8 +250,11 @@ public class ChiptuneSynth implements Runnable {
   // the base pitch, optionally glided in from the previous note (portamento),
   // plus the additive arpeggio + vibrato + pitch-envelope offset.
   private static double effMidi(Track t, Note n) {
-    double base = n.midi;
     Effect fx = n.fx;
+    if (fx.hasPeriod()) {
+      return fx.periodMidi(t.elapsed) + fx.pitchOffset(t.elapsed);
+    }
+    double base = n.midi;
     if (fx.slideFrames > 0 && !Double.isNaN(t.glideFrom)) {
       double a = Math.min(1.0, (double) t.elapsed / fx.slideFrames);
       base = t.glideFrom + (n.midi - t.glideFrom) * a;
