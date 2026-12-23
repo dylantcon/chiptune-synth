@@ -28,7 +28,8 @@ public interface MusicHandler {
     WilyMusicHandler.class,
     ZeldaDungeonMusicHandler.class,
     SilverSurferMusicHandler.class,
-    MotherBattleMusicHandler.class
+    MotherBattleMusicHandler.class,
+    HumoresqueMusicHandler.class
   };
 
   public void startMusic();
