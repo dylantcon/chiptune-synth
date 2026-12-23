@@ -13,8 +13,15 @@ import chiptunesynth.Track;
  */
 public class HyruleTempleSong implements ChiptuneSong {
 
+  // Only long notes get vibrato, and only after they have settled. A short
+  // note ends before the delay does.
+  private static Track lead() {
+    return new Track().withDefaults(LEAD_VOL, LEAD_DUTY)
+                      .withVibrato(0.18, 6, 20);
+  }
+
   private static Track getIntro() {
-    Track t = new Track().withDefaults(LEAD_VOL, LEAD_DUTY);
+    Track t = lead();
     /* INTRO, SIX BARS */
     for (int introBar = 1; introBar <= 4; ++introBar) {
       for (int eighth = 1; eighth <= 8; ++eighth) {
@@ -40,7 +47,7 @@ public class HyruleTempleSong implements ChiptuneSong {
   }
   
   private static Track getVerse() {
-    Track t = new Track().withDefaults(LEAD_VOL, LEAD_DUTY);
+    Track t = lead();
     /* VERSE, EIGHT BARS */
     
     int[] verseBarPattern = {
@@ -59,7 +66,7 @@ public class HyruleTempleSong implements ChiptuneSong {
   }
   
   private static Track getPreChorus() {
-    Track t = new Track().withDefaults(LEAD_VOL, LEAD_DUTY);
+    Track t = lead();
     /* PRE-CHORUS, EIGHT BARS */
       
     // every in-between eighth-rest is folded into the note before it, so an
@@ -103,7 +110,7 @@ public class HyruleTempleSong implements ChiptuneSong {
   }
   
   private static Track getChorus() {
-    Track t = new Track().withDefaults(LEAD_VOL, LEAD_DUTY);
+    Track t = lead();
     /* CHORUS, NINE BARS */
     
     int[] barSeqOneTwoFiveSix = {
@@ -131,7 +138,7 @@ public class HyruleTempleSong implements ChiptuneSong {
   }
   
   private static Track getBridge() {
-    Track t = new Track().withDefaults(LEAD_VOL, LEAD_DUTY);
+    Track t = lead();
     /* BRIDGE, EIGHT BARS */
     
     t.addNotes(D5, E*5, C5, Q, AS4, E); // bar 1
@@ -147,72 +154,175 @@ public class HyruleTempleSong implements ChiptuneSong {
     return t;
   }
   
-  @Override
-  public Track getLead() {
-    return new Track()
-            .withDefaults(LEAD_VOL, LEAD_DUTY) // enough repeats to hide loop
-            .addNotes(getIntro())
-            .addNotes(getVerse())
-            .addNotes(getPreChorus())
-            .addNotes(getVerse())
-            .addNotes(getChorus())
-            .addNotes(getBridge())
-            .addNotes(getBridge())
-            .addNotes(getPreChorus())
-            .addNotes(getVerse())
-            .addNotes(getChorus())
-            .addNotes(getBridge())
-            .addNotes(getBridge())
-            .addNotes(getPreChorus())
-            .addNotes(getVerse())
-            .addNotes(getChorus())
-            .addNotes(getBridge())
-            .addNotes(getBridge());
-  }
-
   /* ===================================================================
    * ACCOMPANIMENT
    *
-   * Per-bar chord map taken from the actual harmonic analysis (bass note
-   * = the chord's slash/bass note, harmony pad = a chord tone chosen to
-   * define quality without clashing the lead). Key center is G minor.
+   * Two sources: the palace theme of Zelda II on the NES, and the Melee
+   * arrangement of it. Melee keeps the NES lines and builds a band around
+   * them, so the two fit together. Key center is G minor.
    *
-   *   intro      : gm  Eb/G  e/G  Eb/G  gm  | Bb Am Ab   (6 bars)
-   *   verse      : gm  Eb/G  e/G  Eb/G        (4-bar cell x2, G pedal)
-   *   pre-chorus : D ... D7 ... D7b9           (dominant pedal, 8 bars)
-   *   chorus     : D7 D7  fm7 fm7  D7 D7  D/F# D/F# D   (9 bars)
-   *   bridge     : gm gm  fm fm  em em  fm fm           (8 bars)
+   *                pulse 2              triangle          drums
+   *   intro        pad, rising run      G pedal           toms, then hits
+   *   verse 1      3-note broken chord  NES bass line     half time (Melee)
+   *   pre-chorus   hits with the lead   hits              hits, then space
+   *   verse 2      3-note broken chord  octave pump       full backbeat
+   *   chorus       3-note broken chord  NES bass line     backbeat, then toms
+   *   bridge 1     soft swelling pad    NES bass line     backbeat
+   *   bridge 2     running 16ths (NES)  NES bass line     backbeat, 16th hats
+   *   pre-chorus   hits with the lead   hits              hits with fills
    *
-   * intro+verse are all first-inversion chords over a G pedal, and gm /
-   * Eb / e-dim every one contains Bb -- so a Bb pad never clashes and
-   * lets the lead spell the changes (D vs Eb vs E-natural).
+   * The broken chords have 3 notes and a bar has 8 eighths, so the accents
+   * fall 3 + 3 + 2. This is the engine of the whole theme.
    *
-   * Every section is a whole number of 96-frame bars, so all four
-   * channels share one frame length and loop together.
+   * Every section is a whole number of 96-frame bars, so all four channels
+   * share one frame length and loop together.
    * =================================================================== */
 
-  // Per-bar bass notes (octave 2) and harmony pad tones (octave 3-4).
-  private static final int[] VERSE_BASS  = {G2, G2, G2, G2, G2, G2, G2, G2}; // G pedal
-  private static final int[] VERSE_HARM  = {AS3, AS3, AS3, AS3, AS3, AS3, AS3, AS3}; // Bb pad
+  /* === HARMONY (pulse 2) === */
 
-  private static final int[] PRECH_BASS  = {D2, D2, D2, D2, D2, D2, D2, D2};
-  private static final int[] PRECH_HARM  = {FS3, FS3, FS3, FS3, FS3, FS3, FS3, FS3};
+  private static final double ARP_VOL = 0.40;
+  private static final double RUN_VOL = 0.34;   // busy, so it sits lower
+  private static final double HIT_VOL = 0.50;
 
-  // D7 D7 fm7 fm7 D7 D7 D/F# D/F# D
-  private static final int[] CHORUS_BASS = {D2, D2, F2, F2, D2, D2, FS2, FS2, D2};
-  private static final int[] CHORUS_HARM = {FS3, FS3, GS3, GS3, FS3, FS3, C4, A3, FS3};
+  // broken chords, one for each bar. only the top note moves: D, Eb, E, Eb
+  private static final int[][] VERSE_CHORDS = {
+    {D4, AS3, G3}, {DS4, AS3, G3}, {E4, AS3, G3}, {DS4, AS3, G3}
+  };
+  private static final int[] CHORUS_D7 = {FS4, C4, A3};
+  private static final int[] CHORUS_FM = {GS3, C4, F4};
+
+  // running 16ths: up four chord tones to the fifth, and back down
+  private static final int[] RUN_GM = {G3, AS3, D4, G4, AS4, G4, D4, AS3};
+  private static final int[] RUN_FM = {GS3, C4, F4, GS4, C5, GS4, F4, C4};
+  private static final int[] RUN_EM = {G3, B3, E4, G4, B4, G4, E4, B3};
 
   // gm gm fm fm em em fm fm
-  private static final int[] BRIDGE_BASS = {G2, G2, F2, F2, E2, E2, F2, F2};
-  private static final int[] BRIDGE_HARM = {AS3, AS3, GS3, GS3, G3, G3, GS3, GS3};
+  private static final int[] BRIDGE_PADS = {AS3, AS3, GS3, GS3, G3, G3, GS3, GS3};
+  private static final int[][] BRIDGE_RUNS = {RUN_GM, RUN_FM, RUN_EM, RUN_FM};
 
-  // Drum mix. KICK is intercepted by the synth's KickVoice and ignores
-  // this level; SNARE/HIHAT play on the noise channel.
-  private static final double KICK_VOL  = 0.9;
-  private static final double SNARE_VOL = 0.55;
-  private static final double HIHAT_VOL = 0.28;
+  private static Track harmony(double vol) {
+    return new Track().withDefaults(vol, HARMONY_DUTY);
+  }
 
-  /* --- builders shared by every section --- */
+  private static Track pad(int... tones) {
+    Track t = harmony(HARMONY_VOL).withSwell().withDecay(SOSTENUTO);
+    for (int tone : tones) {
+      t.addNotes(tone, W);
+    }
+    return t;
+  }
+
+  // one bar of equal notes that cycles through a chord
+  private static void cycleBar(Track t, int[] chord, int noteFrames) {
+    for (int i = 0; i < W / noteFrames; ++i) {
+      t.addNotes(chord[i % chord.length], noteFrames);
+    }
+  }
+
+  private static Track harmonyIntro() {
+    Track t = new Track().addNotes(pad(AS3, AS3, AS3));
+    // bar 4: Melee's string run climbs from the low C into the unison hits
+    int[] run = {C3, D3, DS3, G3, A3, AS3, C4, D4, DS4, G4, A4, AS4, C5, DS5};
+    Track climb = harmony(HARMONY_VOL).addNotes(R, E);
+    for (int i = 0; i < run.length; ++i) {
+      climb.withVolume(HIT_VOL * (0.4 + 0.6 * i / (run.length - 1)))
+           .addNotes(run[i], S);
+    }
+    // bar 5: a fourth below the lead's hits. bar 6: a fourth below its descent
+    Track hits = harmony(HIT_VOL).withDecay(STACCATO)
+        .addNotes(D4, E, D4, Q, D4, Q, D4, DQ)
+        .withDecay(LEGATO).addNotes(F4, DQ, E4, DQ, DS4, Q);
+    return t.addNotes(climb).addNotes(hits);
+  }
+
+  private static Track harmonyVerse() {
+    Track t = harmony(ARP_VOL);
+    for (int bar = 0; bar < 8; ++bar) {
+      cycleBar(t, VERSE_CHORDS[bar % 4], E);
+    }
+    return t;
+  }
+
+  private static Track harmonyPreChorus() {
+    Track t = harmony(HIT_VOL);
+    for (int pair = 1; pair <= 4; ++pair) {
+      t.addNotes(FS4, E, FS4, Q, FS4, Q, FS4, E, FS4, Q);
+      if (pair == 4) {
+        t.addNotes(R, DQ, FS4, DQ, FS4, Q);
+      } else {
+        t.addNotes(R, Q, D4, Q, FS4, Q, A4, Q);  // an octave under the lead
+      }
+    }
+    return t;
+  }
+
+  private static Track harmonyChorus() {
+    Track t = harmony(ARP_VOL);
+    int[][] chords = {CHORUS_D7, CHORUS_D7, CHORUS_FM, CHORUS_FM,
+                      CHORUS_D7, CHORUS_D7};
+    for (int[] chord : chords) {
+      cycleBar(t, chord, E);
+    }
+    t.withVolume(HIT_VOL)
+     .withDecay(STACCATO).addNotes(A3, E, A3, E, R, E)
+     .withDecay(TENUTO).addNotes(A3, 5*E)
+     .withDecay(STACCATO).addNotes(A3, E, A3, E, R, E)
+     .withDecay(TENUTO).addNotes(A3, Q, D4, Q, FS4, E);
+    // the breakdown bar belongs to the toms
+    return t.addNotes(R, H).withSwell().withDecay(SOSTENUTO).addNotes(FS3, H);
+  }
+
+  private static Track harmonyBridgeRuns() {
+    Track t = harmony(RUN_VOL);
+    for (int[] run : BRIDGE_RUNS) {
+      cycleBar(t, run, S);
+      cycleBar(t, run, S);
+    }
+    return t;
+  }
+
+  /* === BASS (triangle) === */
+
+  // The triangle has no volume control, so its rhythm comes from the gaps.
+  // The NES line plays each eighth for two thirds of its length.
+  private static final int PLUCK = 8;
+
+  // Bass bars as eighth-note slots. R is a slot with no new note.
+  private static final int[][] VERSE_BASS = {
+    {G2, R, D2,  G2, R, D2,  AS2, D2},
+    {G2, R, DS2, G2, R, DS2, AS2, DS2},
+    {G2, R, E2,  G2, R, E2,  AS2, E2},
+    {G2, R, DS2, G2, R, DS2, AS2, DS2}
+  };
+  private static final int[] HITS_BASS = {D2, D2, R, D2, R, D2, D2, R};
+  private static final int[] STEPS_BASS = {R, R, D2, R, FS2, R, A2, R};
+  private static final int[] TURN_BASS = {R, R, R, FS2, R, R, A2, R};
+
+  private static final int[] D7_BASS = {D2, A2, FS2, D2, R, C3, A2, R};
+  private static final int[] FM_BASS = {F2, C3, GS2, F2, R, C3, GS2, R};
+  private static final int[][] CHORUS_BASS = {
+    D7_BASS, D7_BASS, FM_BASS, FM_BASS, D7_BASS, D7_BASS,
+    {FS2, FS2, R, FS2, R, FS2, FS2, FS2},
+    {FS2, FS2, R, D2, R, FS2, R, D2}
+  };
+
+  private static final int[][] BRIDGE_BASS = {
+    {G2, D2, G2, AS2}, {F2, C2, F2, GS2}, {E2, B2, E2, G2}, {F2, C2, F2, GS2}
+  };
+
+  private static Track bass() {
+    return new Track().withDefaults(BASS_VOL, BASS_DUTY);
+  }
+
+  private static void pluckBar(Track t, int[] slots) {
+    for (int pitch : slots) {
+      if (pitch == R) {
+        t.addNotes(R, E);
+      } else {
+        t.addNotes(pitch, PLUCK, R, E - PLUCK);
+      }
+    }
+  }
 
   // one bar of driving eighth-note octave bass on the given root
   private static void octaveBar(Track t, int root) {
@@ -221,110 +331,205 @@ public class HyruleTempleSong implements ChiptuneSong {
                root, E, hi, E, root, E, hi, E);
   }
 
-  private static Track bassFrom(int[] roots) {
-    Track t = new Track().withDefaults(BASS_VOL, BASS_DUTY);
-    for (int root : roots) octaveBar(t, root);
+  private static Track bassIntro() {
+    Track t = bass();
+    for (int bar = 1; bar <= 4; ++bar) {
+      t.addNotes(G2, W);
+    }
+    t.addNotes(G2, PLUCK, R, E - PLUCK, G2, PLUCK, R, Q - PLUCK,
+               G2, PLUCK, R, Q - PLUCK, G2, DQ);
+    return t.addNotes(AS2, DQ, A2, DQ, GS2, Q);   // Bb  Am  Ab
+  }
+
+  private static Track bassVerse(boolean driving) {
+    Track t = bass();
+    for (int bar = 0; bar < 8; ++bar) {
+      if (driving) {
+        octaveBar(t, G2);
+      } else {
+        pluckBar(t, VERSE_BASS[bar % 4]);
+      }
+    }
     return t;
   }
 
-  // one sustained, swelling chord tone per bar (a pad-like inner voice)
-  private static Track harmonyFrom(int[] tones) {
-    Track t = new Track().withDefaults(HARMONY_VOL, HARMONY_DUTY)
-                         .withSwell().withDecay(SOSTENUTO);
-    for (int tone : tones) t.addNotes(tone, W);
+  private static Track bassPreChorus() {
+    Track t = bass();
+    for (int pair = 1; pair <= 4; ++pair) {
+      pluckBar(t, HITS_BASS);
+      pluckBar(t, pair == 4 ? TURN_BASS : STEPS_BASS);
+    }
     return t;
   }
 
-  // one bar of backbeat: kick 1 & 3, snare 2 & 4, hi-hat on the off-beats
-  private static void grooveBar(Track t) {
-    final int HIT = T, GAP = E - T;   // 3-frame hit + 9-frame gap = one eighth
-    t.withVolume(KICK_VOL ).addNotes(KICK,  HIT, R, GAP)
-     .withVolume(HIHAT_VOL).addNotes(HIHAT, HIT, R, GAP)
-     .withVolume(SNARE_VOL).addNotes(SNARE, HIT, R, GAP)
-     .withVolume(HIHAT_VOL).addNotes(HIHAT, HIT, R, GAP)
-     .withVolume(KICK_VOL ).addNotes(KICK,  HIT, R, GAP)
-     .withVolume(HIHAT_VOL).addNotes(HIHAT, HIT, R, GAP)
-     .withVolume(SNARE_VOL).addNotes(SNARE, HIT, R, GAP)
-     .withVolume(HIHAT_VOL).addNotes(HIHAT, HIT, R, GAP);
+  private static Track bassChorus() {
+    Track t = bass();
+    for (int[] slots : CHORUS_BASS) {
+      pluckBar(t, slots);
+    }
+    return t.addNotes(D2, H, R, H);
   }
 
-  private static Track drumsFor(int bars) {
+  private static Track bassBridge() {
+    Track t = bass();
+    for (int[] halfBar : BRIDGE_BASS) {
+      for (int half = 0; half < 4; ++half) {
+        pluckBar(t, halfBar);
+      }
+    }
+    return t;
+  }
+
+  /* === DRUMS (noise) === */
+
+  // Drum mix. KICK is intercepted by the synth's KickVoice and ignores
+  // this level; SNARE/HIHAT play on the noise channel.
+  private static final double KICK_VOL   = 0.9;
+  private static final double SNARE_VOL  = 0.55;
+  private static final double HIHAT_VOL  = 0.28;
+  private static final double GHOST_VOL  = 0.13;   // the 16ths between hats
+  private static final double CYMBAL_VOL = 0.45;
+  private static final double TOM_VOL    = 0.62;
+
+  /* Drum bars are strings with one letter for each 16th:
+   *   K kick   S snare   h hat   g ghost hat   C cymbal   . rest
+   *   - let the cymbal ring   1..6 toms, from high to low */
+  private static final int[] TOMS = {A3, G3, F3, D3, B2, G2};
+
+  private static final String VERSE_HALF_TIME = "K.h.h.K.h.K.S.K.";
+  private static final String VERSE_BACKBEAT  = "K.h.S.K.h.K.S.K.";
+  private static final String BRIDGE_BEAT     = "K.h.S.K.h.K.S.h.";
+  private static final String BRIDGE_16THS    = "KghgSgKghgKgSghg";
+
+  private static final String[] INTRO_DRUMS = {
+    "................", "................", "................",
+    "..........123456",                       // toms under the string run
+    "K.K...K...K.h.K.", "C-h.h.K.h.h.S.h."
+  };
+
+  // hits with the band, then almost nothing under the three rising notes
+  private static final String HITS = "S.K...K...K.S...";
+  private static final String[] PRE_CHORUS_DRUMS = {
+    HITS, "h...h...h...h...",
+    HITS, "h...h...h.KKS...",
+    HITS, "h...h...h...2345",
+    HITS, "h...h.C-----C---"
+  };
+  // the second time, the band no longer leaves the holes empty
+  private static final String[] PRE_CHORUS_FILLS = {
+    HITS, "h...h.1.2.3.4...",
+    HITS, "h.K.S..SS.K.S.K.",
+    HITS, "S.K.S.K.S.SSSKS.",
+    HITS, "h..21.C-3.4.C-6."
+  };
+
+  private static final String CHORUS_BEAT = "K.h.S.K.h.K.S.K.";
+  private static final String[] CHORUS_DRUMS = {
+    "C-h.S.K.h.K.S.K.", CHORUS_BEAT, CHORUS_BEAT, CHORUS_BEAT,
+    CHORUS_BEAT, CHORUS_BEAT,
+    "K.K.h.C---234.K.", "S.K.h.S...K.4.K.",
+    "C-234.1.1.4.5.6."                        // breakdown: the toms alone
+  };
+
+  private static void drumBar(Track t, String steps) {
+    for (int i = 0; i < steps.length(); ++i) {
+      char step = steps.charAt(i);
+      switch (step) {
+        case 'K': hit(t, KICK, KICK_VOL); break;
+        case 'S': hit(t, SNARE, SNARE_VOL); break;
+        case 'h': hit(t, HIHAT, HIHAT_VOL); break;
+        case 'g': hit(t, HIHAT, GHOST_VOL); break;
+        case 'C':
+          // a rest cuts the noise channel, so the ring is one long note
+          int ring = ringLength(steps, i);
+          t.withVolume(CYMBAL_VOL).addNotes(CYMBAL, ring * S);
+          i += ring - 1;
+          break;
+        case '.': t.addNotes(R, S); break;
+        default:  hit(t, TOMS[step - '1'], TOM_VOL); break;
+      }
+    }
+  }
+
+  // the cymbal at this step, plus the '-' steps after it
+  private static int ringLength(String steps, int start) {
+    int end = start + 1;
+    while (end < steps.length() && steps.charAt(end) == '-') {
+      ++end;
+    }
+    return end - start;
+  }
+
+  // a 3-frame hit and a 3-frame gap = one 16th
+  private static void hit(Track t, int voice, double vol) {
+    t.withVolume(vol).addNotes(voice, T, R, T);
+  }
+
+  private static Track drums(String... bars) {
     Track t = new Track().withDefaults(DRUM_VOL, DRUM_DUTY);
-    for (int b = 0; b < bars; ++b) grooveBar(t);
+    for (String bar : bars) {
+      drumBar(t, bar);
+    }
     return t;
   }
 
-  // intro bass: held G pedal for bars 1-5 (gm / Eb/G / e/G all sit on G),
-  // then the Bb-Am-Ab descent of bar 6, matching the lead.
-  private static Track getBassIntro() {
-    Track t = new Track().withDefaults(BASS_VOL, BASS_DUTY).withDecay(SOSTENUTO);
-    for (int bar = 1; bar <= 5; ++bar) t.addNotes(G2, W);
-    t.addNotes(AS2, DQ, A2, DQ, GS2, Q);   // Bb  Am  Ab
-    return t;
+  private static Track drumLoop(String bar) {
+    return drums(bar, bar, bar, bar, bar, bar, bar, bar);
   }
 
-  // intro pad: a Bb held under the G-pedal bars (common to gm/Eb/e),
-  // then chromatic parallel-4ths under the lead's Bb-A-Ab in bar 6.
-  private static Track getHarmonyIntro() {
-    Track t = new Track().withDefaults(HARMONY_VOL, HARMONY_DUTY)
-                         .withSwell().withDecay(SOSTENUTO);
-    for (int bar = 1; bar <= 5; ++bar) t.addNotes(AS3, W);
-    t.addNotes(F4, DQ, E4, DQ, DS4, Q);    // 4ths below Bb  A  Ab
-    return t;
+  /* === FORM ===
+   * intro  verse 1  pre-chorus | verse 2  chorus  bridge x2  pre-chorus |
+   * The part between the bars loops, as in both games. The intro plays once. */
+
+  private static final int BARS_BEFORE_LOOP = 6 + 8 + 8;
+
+  @Override
+  public int getLoopStartFrames() {
+    return BARS_BEFORE_LOOP * W;
   }
 
-  private static Track silence(int frames) {
-    return new Track().addNotes(R, frames);
+  @Override
+  public Track getLead() {
+    return new Track()
+        .addNotes(getIntro()).addNotes(getVerse()).addNotes(getPreChorus())
+        .addNotes(getVerse()).addNotes(getChorus())
+        .addNotes(getBridge()).addNotes(getBridge())
+        .addNotes(getPreChorus());
   }
 
   @Override
   public Track getHarmony() {
-    Track t = new Track().withDefaults(HARMONY_VOL, HARMONY_DUTY);
-    t.addNotes(getHarmonyIntro())          // intro
-     .addNotes(harmonyFrom(VERSE_HARM));
-    for (int rep = 0; rep < 3; ++rep) {
-      t.addNotes(harmonyFrom(PRECH_HARM))
-       .addNotes(harmonyFrom(VERSE_HARM))
-       .addNotes(harmonyFrom(CHORUS_HARM))
-       .addNotes(harmonyFrom(BRIDGE_HARM))
-       .addNotes(harmonyFrom(BRIDGE_HARM));
-    }
-    return t;
+    return new Track()
+        .addNotes(harmonyIntro()).addNotes(harmonyVerse())
+        .addNotes(harmonyPreChorus())
+        .addNotes(harmonyVerse()).addNotes(harmonyChorus())
+        .addNotes(pad(BRIDGE_PADS)).addNotes(harmonyBridgeRuns())
+        .addNotes(harmonyPreChorus());
   }
 
   @Override
   public Track getBass() {
-    Track t = new Track().withDefaults(BASS_VOL, BASS_DUTY);
-    t.addNotes(getBassIntro())
-     .addNotes(bassFrom(VERSE_BASS));
-    for (int rep = 0; rep < 3; ++rep) {
-      t.addNotes(bassFrom(PRECH_BASS))
-       .addNotes(bassFrom(VERSE_BASS))
-       .addNotes(bassFrom(CHORUS_BASS))
-       .addNotes(bassFrom(BRIDGE_BASS))
-       .addNotes(bassFrom(BRIDGE_BASS));
-    }
-    return t;
+    return new Track()
+        .addNotes(bassIntro()).addNotes(bassVerse(false))
+        .addNotes(bassPreChorus())
+        .addNotes(bassVerse(true)).addNotes(bassChorus())
+        .addNotes(bassBridge()).addNotes(bassBridge())
+        .addNotes(bassPreChorus());
   }
 
   @Override
   public Track getDrums() {
-    Track t = new Track().withDefaults(DRUM_VOL, DRUM_DUTY);
-    t.addNotes(silence(576))                // intro
-     .addNotes(drumsFor(8));                // verse
-    for (int rep = 0; rep < 3; ++rep) {
-      t.addNotes(drumsFor(8))               // pre-chorus
-       .addNotes(drumsFor(8))               // verse
-       .addNotes(drumsFor(9))               // chorus
-       .addNotes(drumsFor(8))               // bridge
-       .addNotes(drumsFor(8));              // bridge
-    }
-    return t;
+    return new Track()
+        .addNotes(drums(INTRO_DRUMS)).addNotes(drumLoop(VERSE_HALF_TIME))
+        .addNotes(drums(PRE_CHORUS_DRUMS))
+        .addNotes(drumLoop(VERSE_BACKBEAT)).addNotes(drums(CHORUS_DRUMS))
+        .addNotes(drumLoop(BRIDGE_BEAT)).addNotes(drumLoop(BRIDGE_16THS))
+        .addNotes(drums(PRE_CHORUS_FILLS));
   }
 
   @Override
   public double getTempoScale() {
     return 1.034;
   }
-  
+
 }
