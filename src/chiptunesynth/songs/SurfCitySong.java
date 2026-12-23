@@ -26,7 +26,7 @@ import chiptunesynth.Track;
  *                   the bass drives straight eighths with octave pops the
  *                   whole way (it is the section's engine), the riff enters
  *                   lean (lead terraces 0.60 -> full at the halfway mark),
- *                   the kit stacks up two bars at a time, and an ascending
+ *                   the low drum swells through the last four bars, and an ascending
  *                   C-Eb-F-G bass run + fill make the chorus downbeat land
  *                   like an arrival.
  *   CNR    8 bars   the dialogue, transcribed from the FamiTracker export:
@@ -705,15 +705,6 @@ public class SurfCitySong implements ChiptuneSong {
     hit(t, AS2, TOM_VOL, E);
   }
 
-  private static void groove16Bar(Track t) {
-    int[] voices = {KICK, HIHAT, HIHAT, HIHAT, SNARE, HIHAT, HIHAT, HIHAT,
-                    KICK, HIHAT, KICK, HIHAT, SNARE, HIHAT, HIHAT, HIHAT};
-    for (int v : voices) {
-      double vol = (v == KICK) ? KICK_VOL : (v == SNARE) ? SNARE_VOL : 0.20;
-      hit(t, v, vol, S);
-    }
-  }
-
   // The CNR groove, 16th by 16th from the cartridge. The original plays every
   // low hit with the same thump. Here our kick takes two of them (K), so the
   // bar has weight without 9 full kicks. The hole on beat 3 is in the original.
@@ -722,15 +713,41 @@ public class SurfCitySong implements ChiptuneSong {
 
   private static void drumsCnr(Track t) {
     for (int bar = 0; bar < 8; ++bar) {
-      for (char step : CNR_GROOVE.toCharArray()) {
-        switch (step) {
-          case 'K': hit(t, KICK, KICK_VOL, S); break;
-          case 't': burst(t, THUMP, THUMP_VOL); break;
-          case 's': hit(t, SNARE, SNARE_VOL, S); break;
-          case 'h': burst(t, TICK, TICK_VOL); break;
-          default:  t.addNotes(R, S); break;
-        }
+      groove(t, CNR_GROOVE, THUMP_VOL);
+    }
+  }
+
+  // play a groove string, one letter for each 16th
+  private static void groove(Track t, String steps, double thumpVol) {
+    for (char step : steps.toCharArray()) {
+      switch (step) {
+        case 'K': hit(t, KICK, KICK_VOL, S); break;
+        case 't': burst(t, THUMP, thumpVol); break;
+        case 's': hit(t, SNARE, SNARE_VOL, S); break;
+        case 'h': burst(t, TICK, TICK_VOL); break;
+        default:  t.addNotes(R, S); break;
       }
+    }
+  }
+
+  // The swell into the CNR, over the last 4 chug bars. The rhythm and the
+  // levels of the low drum are from the cartridge, one level for each half
+  // bar. It rests on the 16ths where our snare and hats play, so the two parts
+  // fit together. Only beat 1 has a full kick, so the swell stays easy to hear.
+  private static final String SWELL_FIRST_HALF  = "Kthtstht";
+  private static final String SWELL_SECOND_HALF = "tthtstht";
+  private static final int[] SWELL_LEVELS = {4, 6, 8, 9, 10, 11, 12, 14};
+  private static final int SWELL_PEAK = 14;
+
+  // endWithToms replaces the last half bar with the falling tom run
+  private static void drumsSwell(Track t, boolean endWithToms) {
+    for (int half = 0; half < SWELL_LEVELS.length; ++half) {
+      if (endWithToms && half == SWELL_LEVELS.length - 1) {
+        tomRun(t);
+        continue;
+      }
+      String steps = (half % 2 == 0) ? SWELL_FIRST_HALF : SWELL_SECOND_HALF;
+      groove(t, steps, THUMP_VOL * SWELL_LEVELS[half] / SWELL_PEAK);
     }
   }
 
@@ -746,6 +763,10 @@ public class SurfCitySong implements ChiptuneSong {
     for (int i = 0; i < 8; ++i) {
       hit(t, SNARE, 0.30 + i * 0.05, S);
     }
+    tomRun(t);
+  }
+
+  private static void tomRun(Track t) {
     int[] toms = {G3, F3, DS3, D3, C3, AS2, GS2, G2};
     for (int tom : toms) {
       hit(t, tom, TOM_VOL, S);
@@ -770,22 +791,18 @@ public class SurfCitySong implements ChiptuneSong {
       } else {
         tomFillBar(t);
       }
-      // CHUG  pass 1 is the build-up: kick+hats, snare enters, double-kick,
-      // 16ths, then a fill hurls it into the chorus. Pass 2 stays at full tilt.
-      if (pass == 1) {
-        kickHatsBar(t);
-        kickHatsBar(t);
-        backbeatBar(t);
-        backbeatBar(t);
-        backbeat2Bar(t);
-        backbeat2Bar(t);
-        groove16Bar(t);
-        fill16Bar(t);
-      } else {
-        for (int bar = 0; bar < 8; ++bar) {
+      // CHUG: 4 bars of beat, then the low drum swells for 4 bars. pass 1
+      // starts lean and ends on the tom run. pass 2 starts at full tilt.
+      for (int bar = 0; bar < 4; ++bar) {
+        if (pass == 2) {
           backbeat2Bar(t);
+        } else if (bar < 2) {
+          kickHatsBar(t);
+        } else {
+          backbeatBar(t);
         }
       }
+      drumsSwell(t, pass == 1);
       // CNR: the same groove in both passes, as in the original
       drumsCnr(t);
       // CODA
