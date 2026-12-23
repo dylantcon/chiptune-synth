@@ -1,142 +1,211 @@
-/*
- * Click nbfs://nbhost/SystemFileSystem/Templates/Licenses/license-default.txt to change this license
- * Click nbfs://nbhost/SystemFileSystem/Templates/Classes/Class.java to edit this template
- */
 package chiptunesynth.songs;
 
 import chiptunesynth.ChiptuneSong;
-import chiptunesynth.Note;
 import chiptunesynth.Track;
 
 /**
+ * Korobeiniki, as arranged by Hirokazu Tanaka for Tetris on the Game Boy
+ * (the "Type A" music).
+ *
+ * The notes come from the game's own sound data, not from a MIDI. The Game Boy
+ * driver ticks at about 60 Hz and its length table is 3, 6, 12, 24, 48, 96
+ * frames, which is exactly our T, S, E, Q, H, W. So every duration is 1:1.
+ *
+ * FORM: A A B, 8 bars each, 24 bars in total. The B theme has two halves. The
+ * first half rests on GS3. The second half climbs to A4 and stops on GS4, and
+ * that is the turnaround back to the A theme.
+ *
+ * CHANNEL MAP: the Game Boy has the same shape as the 2A03. Its two pulses map
+ * to ours, its wave channel plays a triangle wave here, and its noise channel
+ * only plays an off-beat tick. The original has no kick and no snare.
+ *
+ * ARTICULATION: in the A theme every note starts at full level and fades out,
+ * so repeated notes are heard as separate plucks. The B theme has no fade, so
+ * its long notes sing.
  *
  * @author dylan
  */
 public class KorobeinikiSong implements ChiptuneSong {
-  
+
+  /* === GAME BOY VOLUME, ENVELOPE AND DUTY === */
+  // Amplitude for one Game Boy volume step (0-15). The Game Boy mixes its
+  // channels linearly, but the 2A03 mixer makes the triangle louder than the
+  // pulses. The 1.6 restores the original lead-to-bass balance.
+  private static final double GB_STEP = 1.6 / 15;
+
+  // the hardware envelope drops one volume step every (pace / 64) seconds
+  private static final double GB_ENVELOPE_HZ = 64.0;
+
+  private static final int LEAD_A_STEPS = 8, LEAD_A_PACE = 4;
+  private static final int HARMONY_A_STEPS = 4, HARMONY_A_PACE = 3;
+  private static final int LEAD_B_STEPS = 5;
+  private static final int HARMONY_B_STEPS = 3;
+  private static final double TICK_VOL = 0.9;
+
+  // both pulses are full square waves for the whole song
+  private static final double SQUARE = 0.50;
+
+  // the driver's slow, shallow pitch wobble. it starts after half a second,
+  // so only the long B theme notes reach it.
+  private static final double VIB_SEMIS = 0.09;
+  private static final double VIB_HZ = 6.0;
+  private static final int VIB_DELAY = 30;
+
+  private static final int BARS = 24;
+
+  // decay rate that fades a note from this volume to silence at this pace
+  private static double fade(int steps, int pace) {
+    return GB_ENVELOPE_HZ / (steps * pace);
+  }
+
+  private static Track pluckVoice(int steps, int pace) {
+    return new Track().withDefaults(steps * GB_STEP, SQUARE)
+        .withDecay(fade(steps, pace));
+  }
+
+  private static Track singVoice(int steps) {
+    return new Track().withDefaults(steps * GB_STEP, SQUARE)
+        .withDecay(SOSTENUTO)
+        .withVibrato(VIB_SEMIS, VIB_HZ, VIB_DELAY);
+  }
+
+  /* === LEAD (pulse 1) === */
+
+  private static Track leadA() {
+    return pluckVoice(LEAD_A_STEPS, LEAD_A_PACE).addNotes(
+        E5, Q, B4, E, C5, E, D5, Q, C5, E, B4, E,   // bar 1  E7
+        A4, Q, A4, E, C5, E, E5, Q, D5, E, C5, E,   // bar 2  Am
+        B4, DQ, C5, E, D5, Q, E5, Q,                // bar 3  E7
+        C5, Q, A4, Q, A4, Q, R, Q,                  // bar 4  Am
+        R, E, D5, Q, F5, E, A5, Q, G5, E, F5, E,    // bar 5  Dm
+        E5, DQ, C5, E, E5, Q, D5, E, C5, E,         // bar 6  C
+        B4, Q, B4, E, C5, E, D5, Q, E5, Q,          // bar 7  E7
+        C5, Q, A4, Q, A4, Q, R, Q                   // bar 8  Am
+    );
+  }
+
+  private static Track leadB() {
+    return singVoice(LEAD_B_STEPS).addNotes(
+        E4, H, C4, H,                               // bar 1  Am
+        D4, H, B3, H,                               // bar 2  E7
+        C4, H, A3, H,                               // bar 3  Am
+        GS3, DH, R, Q,                              // bar 4  E7, half way
+        E4, H, C4, H,                               // bar 5  Am
+        D4, H, B3, H,                               // bar 6  E7
+        C4, Q, E4, Q, A4, H,                        // bar 7  Am, the climb
+        GS4, H, R, H                                // bar 8  E7, turnaround
+    );
+  }
+
   @Override
   public Track getLead() {
-    Track lead = new Track().withDefaults(LEAD_VOL, LEAD_DUTY);
-    // Vibrato sings on the sustained half-notes of the B-section (E5/C5/D5/B4
-    // held for H); the 10-frame delay keeps the bouncy eighth-note A-section
-    // crisp and articulate.
-    lead.withVibrato(0.30, 5.5, 10);
-    lead.addNotes(
-        // bar 1: E5 q | B4 e C5 e | D5 q | C5 e B4 e
-        E5, Q, B4, E, C5, E, D5, Q, C5, E, B4, E,
-        // bar 2: A4 q | A4 e C5 e | E5 q | D5 e C5 e
-        A4, Q, A4, E, C5, E, E5, Q, D5, E, C5, E,
-        // bar 3: B4 dq | C5 e | D5 q | E5 q
-        B4, DQ, C5, E, D5, Q, E5, Q,
-        // bar 4: C5 q | A4 q | A4 h
-        C5, Q, A4, Q, A4, H,
-        // bar 5: rest e | D5 q | F5 e | A5 q | G5 e | F5 e
-        R, E, D5, Q, F5, E, A5, Q, G5, E, F5, E,
-        // bar 6: E5 dq | C5 e | E5 q | D5 e C5 e
-        E5, DQ, C5, E, E5, Q, D5, E, C5, E,
-        // bar 7: B4 dq | C5 e | D5 q | E5 q
-        B4, DQ, C5, E, D5, Q, E5, Q,
-        // bar 8: C5 q | A4 q A4 q | rest q
-        C5, Q, A4, Q, A4, Q, R, Q,
-        // bar 9-10: descending phrase starting on e5
-        E5, H, C5, H,
-        // bar 11-12
-        D5, H, B4, H,
-        // bar 13-14: continue descending
-        C5, H, A4, H,
-        // bar 15-16: leading tone resolution back to A
-        GS4, Q, B4, Q, C5, E, D5, E, E5, E, GS4, E
+    return leadA().addNotes(leadA()).addNotes(leadB());
+  }
+
+  /* === HARMONY (pulse 2) === */
+
+  private static Track harmonyA() {
+    return pluckVoice(HARMONY_A_STEPS, HARMONY_A_PACE).addNotes(
+        B4, Q, GS4, E, A4, E, B4, E, E5, S, D5, S, A4, E, GS4, E,   // bar 1
+        E4, DQ, A4, E, C5, E, R, E, B4, E, A4, E,                   // bar 2
+        GS4, S, GS4, S, E4, E, GS4, E, A4, E, B4, Q, C5, Q,         // bar 3
+        A4, Q, E4, Q, E4, Q, R, Q,                                  // bar 4
+        D3, E, F4, Q, A4, E, C5, E, C5, S, C5, S, B4, E, A4, E,     // bar 5
+        G4, DQ, E4, E, G4, E, A4, S, G4, S, F4, E, E4, E,           // bar 6
+        GS4, E, E4, E, GS4, E, A4, E, B4, E, GS4, E, C5, E, GS4, E, // bar 7
+        A4, S, C5, S, E4, S, R, S, E4, Q, E4, Q, R, Q               // bar 8
     );
-    return lead;
+  }
+
+  private static Track harmonyB() {
+    return singVoice(HARMONY_B_STEPS).addNotes(
+        C4, H, A3, H,                               // bar 1
+        B3, H, GS3, H,                              // bar 2
+        A3, H, E3, H,                               // bar 3
+        E3, H, B3, Q, R, Q,                         // bar 4
+        C4, H, A3, H,                               // bar 5
+        B3, H, GS3, H,                              // bar 6
+        A3, Q, C4, Q, E4, H,                        // bar 7
+        D4, H, R, H                                 // bar 8
+    );
   }
 
   @Override
   public Track getHarmony() {
-    Track harmony = new Track().withDefaults(HARMONY_VOL, HARMONY_DUTY);
+    return harmonyA().addNotes(harmonyA()).addNotes(harmonyB());
+  }
 
-    // Two sustained chord tones (root, then a colour tone) per 96-frame lead
-    // phrase  the plain inner voice the original used, just stretched so each
-    // chord fills a whole phrase. NO arpeggio: cycling the chord tones every
-    // frame read as a sci-fi "laser" warble, so we hold real tones instead.
-    // 12 phrases x (H + H) = 1152 frames, locked to the lead. Progression:
-    // Am E7 Am Am Dm Am E7 Am under the A-theme, then Am G F E7 under the
-    // descending B-theme  one chord per phrase, finally aligned to the melody.
-    harmony.addNotes(
-        A3, H, E4, H,    // phrase 1   Am
-        E3, H, GS3, H,   // phrase 2   E7
-        A3, H, C4, H,    // phrase 3   Am
-        A3, H, E4, H,    // phrase 4   Am
-        D3, H, A3, H,    // phrase 5   Dm
-        A3, H, E4, H,    // phrase 6   Am
-        E3, H, GS3, H,   // phrase 7   E7
-        A3, H, C4, H,    // phrase 8   Am
-        A3, H, E4, H,    // phrase 9   Am
-        G3, H, D4, H,    // phrase 10  G
-        F3, H, C4, H,    // phrase 11  F
-        E3, H, GS3, H    // phrase 12  E7 -> loops to Am
-    );
+  /* === BASS (triangle) === */
 
-    return harmony;
+  private static Track bassVoice() {
+    return new Track().withDefaults(BASS_VOL, BASS_DUTY);
+  }
+
+  // one bar of eighth notes. pass R for a gap.
+  private static int[] eighths(int... pitches) {
+    int[] bar = new int[pitches.length * 2];
+    for (int i = 0; i < pitches.length; i++) {
+      bar[2 * i] = pitches[i];
+      bar[2 * i + 1] = E;
+    }
+    return bar;
+  }
+
+  private static Track bassA() {
+    return bassVoice()
+        .addNotes(eighths(E2, E3, E2, E3, E2, E3, E2, E3))       // bar 1
+        .addNotes(eighths(A2, A3, A2, A3, A2, A3, A2, A3))       // bar 2
+        .addNotes(eighths(GS2, GS3, GS2, GS3, E2, E3, E2, E3))   // bar 3
+        .addNotes(eighths(A2, A3, A2, A3, A2, A3, B2, C3))       // bar 4
+        .addNotes(eighths(D3, D2, R, D2, R, D2, A2, F2))         // bar 5
+        .addNotes(eighths(C2, C3, R, C3, C2, G2, G2, R))         // bar 6
+        .addNotes(eighths(B2, B3, R, B3, R, E3, R, GS3))         // bar 7
+        .addNotes(A2, E, E3, E, A2, E, E3, E, A2, Q, R, Q);      // bar 8
+  }
+
+  // half of the B theme. the original plays it twice.
+  private static Track bassHalfB() {
+    return bassVoice()
+        .addNotes(eighths(A3, E4, A3, E4, A3, E4, A3, E4))       // bar 1
+        .addNotes(eighths(GS3, E4, GS3, E4, GS3, E4, GS3, E4))   // bar 2
+        .addNotes(eighths(A3, E4, A3, E4, A3, E4, A3, E4))       // bar 3
+        .addNotes(GS3, E, E4, E, GS3, E, E4, E, R, H);           // bar 4
   }
 
   @Override
   public Track getBass() {
-    Track bass = new Track().withDefaults(BASS_VOL, BASS_DUTY);
+    return bassA().addNotes(bassA())
+        .addNotes(bassHalfB()).addNotes(bassHalfB());
+  }
 
-    int[] amBass = {A2, E, E3, E, A2, E, E3, E};
-    int[] gBass = {G2, E, D3, E, G2, E, D3, E};
-    int[] fBass = {F2, E, C3, E, F2, E, C3, E};
-    int[] e7Bass = {E2, E, B2, E, E2, E, B2, E};
-    int[] dmBass = {D3, E, A3, E, D3, E, A3, E};
+  /* === DRUMS (noise) === */
 
-    // Each pattern is one 48-frame half-phrase. The A-section chords are doubled
-    // (played twice) so every chord spans a full 96-frame lead phrase, matching
-    // the stretched harmony; the B-section already ran two patterns per chord.
-    // 24 patterns x 48 = 1152 frames, locked to the lead. (See getHarmony's
-    // ALIGNMENT note  the old 16-pattern / 768-frame backing drifted 3:2.)
-    int[][] barPatterns = {
-      amBass, amBass, e7Bass, e7Bass, // phrases 1-2  Am  E7
-      amBass, amBass, amBass, amBass, // phrases 3-4  Am  Am
-      dmBass, dmBass, amBass, amBass, // phrases 5-6  Dm  Am
-      e7Bass, e7Bass, amBass, amBass, // phrases 7-8  E7  Am
-      amBass, amBass, // phrase 9   Am
-      gBass, gBass,   // phrase 10  G
-      fBass, fBass,   // phrase 11  F
-      e7Bass, e7Bass  // phrase 12  E7
-    };
+  // a rest, then a one-frame tick of the brightest noise. the original tick
+  // lasts 23 ms, which is a little over one frame.
+  private static void offbeatTick(Track t) {
+    t.addNotes(R, E, NZ0, 1, R, E - 1);
+  }
 
-    for (int[] barPattern : barPatterns) {
-        bass.addNotes(barPattern);
-    }
-
-    return bass;
+  private static Track drumPair() {
+    Track t = new Track().withDefaults(TICK_VOL, DRUM_DUTY)
+        .withDecay(SOSTENUTO);
+    offbeatTick(t);                                 // bar 1
+    offbeatTick(t);
+    t.addNotes(R, E, NZ0, 1, R, S - 1, NZ0, 1, R, S - 1);
+    offbeatTick(t);
+    offbeatTick(t);                                 // bar 2
+    offbeatTick(t);
+    offbeatTick(t);
+    t.addNotes(NZ0, 1, R, E - 1, NZ0, 1, R, E - 1);
+    return t;
   }
 
   @Override
   public Track getDrums() {
     Track drums = new Track();
-    // 11 backbeat bars (96 frames each) + the 96-frame fill below = 1152 frames,
-    // matching the lead. The old 7-bar version summed to 768 and looped early.
-    for (int bar = 0; bar < 11; bar++) {
-      drums.add(new Note(KICK, E, 0.5, 0.5));
-      drums.add(Note.rest(E));
-      drums.add(new Note(SNARE, E, 0.4, 0.5));
-      drums.add(Note.rest(E));
-      drums.add(new Note(KICK, E, 0.5, 0.5));
-      drums.add(Note.rest(E));
-      drums.add(new Note(SNARE, E, 0.4, 0.5));
-      drums.add(Note.rest(E));
+    for (int bar = 0; bar < BARS; bar += 2) {
+      drums.addNotes(drumPair());
     }
-
-    drums.add(new Note(KICK, E, 0.5, 0.5));
-    drums.add(new Note(SNARE, E, 0.4, 0.5));
-    drums.add(new Note(KICK, E, 0.5, 0.5));
-    drums.add(new Note(SNARE, E, 0.4, 0.5));
-    drums.add(new Note(KICK, E, 0.5, 0.5));
-    drums.add(new Note(SNARE, E, 0.4, 0.5));
-    drums.add(new Note(KICK, E, 0.5, 0.5));
-    drums.add(new Note(SNARE, E, 0.4, 0.5));
-
     return drums;
   }
 }
