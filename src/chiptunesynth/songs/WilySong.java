@@ -1,672 +1,1469 @@
-/*
- * Click nbfs://nbhost/SystemFileSystem/Templates/Licenses/license-default.txt to change this license
- * Click nbfs://nbhost/SystemFileSystem/Templates/Classes/Class.java to edit this template
- */
 package chiptunesynth.songs;
-
-// Generated from mm2wily1.mid (Mega Man 2 - Dr. Wily Stage 1, Takashi Tateishi).
 
 import chiptunesynth.ChiptuneSong;
 import chiptunesynth.Track;
 
 /**
- * 
+ * Mega Man 2, Dr. Wily's Castle (Takashi Tateishi, 1988).
+ *
+ * The data comes from the music driver inside the game's NSF file. See
+ * NsfRegisterDump and NsfSongWriter. The rows are the values that the driver
+ * writes to the 2A03, so every frame matches the original:
+ *   pulse     {period, step, frames, volume, duty}
+ *   triangle  {period, step, frames}
+ *   noise     {noise, frames, volume, envelope}
+ * The step is added to the period on every frame. One row can hold a slide or
+ * half of a vibrato cycle.
+ *
+ * To make the raw version of this file again:
+ *   NsfSongWriter megaman2.nsf 11 80 1 WilySong out.java
+ *
+ * FORM: a loop of 56 bars. A bar is 80 frames and a sixteenth note is 5 frames.
+ *
+ * SOUND: pulse 1 moves through three duty settings: 25%, 50% and 75%. Pulse 2
+ * repeats much of it fifteen frames later as an echo.
+ *
  * @author dylan
  */
 public class WilySong implements ChiptuneSong {
 
-    @Override
-    public Track getLead() {
-        Track t = new Track().withDefaults(LEAD_VOL, LEAD_DUTY);
-        // Wily Stage 1's lead alternates fast staccato runs with long sustained
-        // notes (CS5/60, B4/43, AS4/27, DS3/80). The 12-frame vibrato delay lets
-        // the runs fire clean while only the held notes pick up the wobble that
-        // makes the melody sing.
-        t.withVibrato(0.3, 5.5, 12);
-        t.addNotes(
-            CS4, 8,  R, 2,  E4, 4,  R, 1,  E4, 5,  R, 1,
-            E4, 8,  R, 2,  E4, 4,  R, 1,  E4, 4,  R, 1,
-            E4, 10,  CS4, 10,  R, 11,  CS4, 4,  R, 1,  CS4, 4,
-            R, 1,  E4, 9,  R, 2,  E4, 4,  R, 1,  E4, 4,
-            R, 1,  E4, 8,  R, 2,  CS4, 8,  R, 13,  GS4, 8,
-            R, 2,  FS4, 8,  R, 2,  GS4, 9,  R, 12,  E4, 4,
-            R, 1,  E4, 4,  R, 1,  E4, 8,  R, 2,  E4, 5,
-            R, 1,  E4, 4,  R, 1,  E4, 8,  R, 2,  CS4, 8,
-            R, 13,  GS4, 8,  R, 12,  FS4, 8,  R, 13,  E4, 8,
-            R, 12,  FS4, 9,  R, 32,  FS4, 5,  R, 1,  FS4, 4,
-            R, 1,  FS4, 8,  R, 2,  FS4, 4,  R, 1,  FS4, 4,
-            R, 1,  FS4, 9,  R, 2,  DS4, 8,  R, 12,  GS4, 8,
-            R, 13,  FS4, 8,  R, 12,  E4, 9,  R, 12,  DS4, 8,
-            R, 12,  CS4, 9,  R, 12,  CS4, 8,  R, 2,  GS4, 9,
-            R, 2,  B4, 8,  R, 2,  AS4, 27,  R, 4,  CS4, 8,
-            R, 12,  CS4, 9,  R, 2,  GS4, 8,  R, 2,  B4, 8,
-            R, 2,  AS4, 20,  R, 1,  DS5, 8,  R, 2,  E5, 8,
-            R, 13,  E4, 4,  R, 1,  E4, 4,  R, 1,  E4, 8,
-            R, 2,  E4, 4,  R, 1,  E4, 4,  R, 1,  E4, 10,
-            R, 1,  CS4, 9,  R, 11,  CS4, 4,  R, 1,  CS4, 5,
-            R, 1,  E4, 8,  R, 2,  E4, 4,  R, 1,  E4, 4,
-            R, 1,  E4, 8,  R, 2,  CS4, 9,  R, 12,  GS4, 8,
-            R, 2,  FS4, 9,  R, 2,  GS4, 8,  R, 12,  E4, 4,
-            R, 1,  E4, 4,  R, 1,  E4, 9,  R, 2,  E4, 4,
-            R, 1,  E4, 4,  R, 1,  E4, 8,  R, 2,  CS4, 9,
-            R, 12,  GS4, 8,  R, 12,  FS4, 9,  R, 12,  E4, 8,
-            R, 13,  FS4, 8,  R, 33,  FS4, 4,  R, 1,  FS4, 4,
-            R, 1,  FS4, 8,  R, 2,  FS4, 4,  R, 1,  FS4, 5,
-            R, 1,  FS4, 8,  R, 2,  DS4, 8,  R, 12,  GS4, 9,
-            R, 12,  FS4, 8,  R, 13,  E4, 8,  R, 12,  DS4, 8,
-            R, 13,  CS4, 8,  R, 12,  CS4, 9,  R, 2,  GS4, 8,
-            R, 2,  B4, 8,  R, 2,  AS4, 27,  R, 4,  CS4, 8,
-            R, 13,  CS4, 8,  R, 2,  GS4, 8,  R, 2,  B4, 8,
-            R, 2,  AS4, 20,  R, 1,  B4, 8,  R, 2,  CS5, 60,
-            R, 12,  B4, 9,  R, 2,  E5, 18,  R, 2,  CS5, 17,
-            R, 4,  B4, 16,  R, 4,  CS5, 17,  R, 4,  B4, 43,
-            R, 8,  B4, 9,  R, 2,  CS5, 29,  R, 1,  GS4, 9,
-            R, 2,  A4, 8,  R, 2,  GS4, 8,  R, 2,  E4, 9,
-            R, 12,  E4, 8,  R, 2,  GS4, 8,  R, 2,  B4, 9,
-            R, 2,  CS5, 49,  R, 12,  B4, 9,  R, 2,  E5, 18,
-            R, 2,  CS5, 17,  R, 4,  B4, 16,  R, 4,  CS5, 17,
-            R, 4,  B4, 49,  R, 2,  B4, 9,  R, 2,  GS4, 8,
-            R, 2,  B4, 8,  R, 2,  C5, 9,  R, 12,  C5, 8,
-            R, 2,  C5, 8,  R, 2,  DS5, 9,  R, 2,  GS5, 38,
-            R, 3,  GS3, 49,  R, 13,  FS3, 8,  R, 2,  B3, 18,
-            R, 2,  A3, 17,  R, 4,  GS3, 16,  R, 5,  A3, 16,
-            R, 4,  GS3, 60,  R, 12,  FS3, 8,  R, 2,  B3, 19,
-            R, 2,  A3, 16,  R, 5,  GS3, 16,  R, 4,  A3, 17,
-            R, 4,  E3, 43,  R, 8,  E3, 8,  R, 2,  FS3, 9,
-            R, 2,  GS3, 8,  R, 2,  DS3, 80,  R, 2,  CS4, 9,
-            R, 12,  CS4, 8,  R, 2,  GS4, 8,  R, 2,  B4, 9,
-            R, 2,  AS4, 29,  R, 2,  CS4, 8,  R, 12,  CS4, 8,
-            R, 2,  GS4, 9,  R, 2,  B4, 8,  R, 2,  AS4, 8,
-            R, 13,  B4, 8,  R, 2,  CS5, 43,  R, 8,  CS5, 17,
-            R, 4,  B4, 8,  R, 2,  CS5, 8,  R, 13,  E5, 29,
-            R, 2,  GS5, 8,  R, 2,  FS5, 8,  R, 2,  E5, 8,
-            R, 2,  DS5, 9,  R, 2,  CS5, 33,  R, 8,  CS5, 16,
-            R, 4,  B4, 9,  R, 2,  CS5, 8,  R, 12,  E5, 29,
-            R, 2,  E5, 8,  R, 2,  FS5, 9,  R, 2,  E5, 19,
-            R, 1,  DS5, 33,  R, 8,  DS5, 9,  R, 2,  CS5, 8,
-            R, 2,  B4, 8,  R, 2,  GS5, 19,  R, 2,  FS5, 16,
-            R, 4,  E5, 17,  R, 4,  DS5, 16,  R, 15,  DS5, 8,
-            R, 2,  E5, 8,  R, 2,  DS5, 9,  R, 2,  CS5, 35,
-            R, 6,  CS4, 8,  R, 12,  CS4, 9,  R, 2,  GS4, 8,
-            R, 2,  B4, 8,  R, 2,  AS4, 9,  R, 12,  B4, 8,
-            R, 2,  CS5, 60,  R, 12,  B4, 8,  R, 2,  E5, 19,
-            R, 2,  CS5, 16,  R, 5,  B4, 16,  R, 4,  CS5, 17,
-            R, 4,  B4, 43,  R, 8,  B4, 8,  R, 2,  CS5, 30,
-            R, 1,  GS4, 9,  R, 2,  A4, 8,  R, 2,  GS4, 8,
-            R, 2,  E4, 8,  R, 13,  E4, 8,  R, 2,  GS4, 8,
-            R, 2,  B4, 9,  R, 2,  CS5, 49,  R, 12,  B4, 9,
-            R, 2,  E5, 18,  R, 2,  CS5, 17,  R, 4,  B4, 16,
-            R, 4,  CS5, 17,  R, 4,  B4, 49,  R, 2,  B4, 9,
-            R, 2,  GS4, 8,  R, 2,  B4, 8,  R, 2,  C5, 8,
-            R, 13,  C5, 8,  R, 2,  C5, 8,  R, 2,  DS5, 9,
-            R, 2,  GS5, 24,  R, 6,  E4, 19,  R, 2,  E4, 8,
-            R, 2,  E4, 9,  R, 2,  DS4, 8,  R, 2,  E4, 16,
-            R, 4,  CS5, 9,  R, 2,  B4, 20,  A4, 17,  R, 4,
-            GS4, 16,  R, 4,  FS4, 17,  R, 4,  FS4, 8,  R, 13,
-            GS4, 8,  R, 2,  GS4, 8,  R, 12,  GS4, 9,  R, 22,
-            FS4, 9,  R, 12,  GS4, 8,  R, 2,  GS4, 8,  R, 13,
-            GS4, 8,  R, 12,  FS4, 9,  R, 2,  E4, 8,  R, 12,
-            E4, 8,  R, 2,  E4, 9,  R, 2,  DS4, 8,  R, 2,
-            E4, 16,  R, 5,  CS5, 8,  R, 2,  B4, 20,  A4, 17,
-            R, 4,  GS4, 16,  R, 5,  FS4, 16,  R, 14,  DS4, 9,
-            R, 2,  E4, 8,  R, 2,  DS4, 8,  R, 2,  CS4, 118,
-            R, 16
-        );
-        return t;
-    }
+  private static final int BAR = 80;
+  private static final int PLAY_ONCE_BARS = 0;
 
-    @Override
-    public Track getHarmony() {
-        Track t = new Track().withDefaults(HARMONY_VOL, HARMONY_DUTY);
-        // A touch of vibrato so the harmony's sustained countermelody notes
-        // breathe with the lead; the delay keeps its short stabs untouched.
-        t.withVibrato(0.25, 5.5, 14);
-        t.addNotes(
-            R, 10,  CS4, 4,  R, 1,  CS4, 5,  R, 1,  CS4, 8,
-            R, 2,  CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 8,
-            R, 2,  GS3, 9,  R, 12,  GS3, 4,  R, 1,  GS3, 4,
-            R, 1,  CS4, 9,  R, 2,  CS4, 4,  R, 1,  CS4, 4,
-            R, 1,  CS4, 8,  R, 2,  GS3, 8,  R, 13,  E4, 8,
-            R, 2,  DS4, 8,  R, 2,  E4, 9,  R, 12,  CS4, 4,
-            R, 1,  CS4, 4,  R, 1,  CS4, 8,  R, 2,  CS4, 5,
-            R, 1,  CS4, 4,  R, 1,  CS4, 8,  R, 2,  GS3, 8,
-            R, 13,  E4, 8,  R, 12,  DS4, 8,  R, 13,  CS4, 8,
-            R, 12,  DS4, 9,  R, 32,  DS4, 5,  R, 1,  DS4, 4,
-            R, 1,  DS4, 8,  R, 2,  DS4, 4,  R, 1,  DS4, 4,
-            R, 1,  DS4, 9,  R, 2,  B3, 8,  R, 12,  E4, 8,
-            R, 13,  DS4, 8,  R, 12,  CS4, 9,  R, 12,  B3, 8,
-            R, 23,  CS4, 8,  R, 12,  CS4, 9,  R, 2,  GS4, 8,
-            R, 2,  B4, 8,  R, 2,  AS4, 27,  R, 4,  CS4, 8,
-            R, 13,  CS4, 8,  R, 2,  GS4, 8,  R, 2,  B4, 8,
-            R, 2,  AS4, 9,  R, 2,  B4, 8,  R, 2,  CS5, 8,
-            R, 13,  CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 8,
-            R, 2,  CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 9,
-            R, 2,  GS3, 8,  R, 12,  GS3, 4,  R, 1,  GS3, 5,
-            R, 1,  CS4, 8,  R, 2,  CS4, 4,  R, 1,  CS4, 4,
-            R, 1,  CS4, 8,  R, 2,  GS3, 9,  R, 12,  E4, 8,
-            R, 2,  DS4, 9,  R, 2,  E4, 8,  R, 12,  CS4, 4,
-            R, 1,  CS4, 4,  R, 1,  CS4, 9,  R, 2,  CS4, 4,
-            R, 1,  CS4, 4,  R, 1,  CS4, 8,  R, 2,  GS3, 9,
-            R, 12,  E4, 8,  R, 12,  DS4, 9,  R, 12,  CS4, 8,
-            R, 13,  DS4, 8,  R, 33,  DS4, 4,  R, 1,  DS4, 4,
-            R, 1,  DS4, 8,  R, 2,  DS4, 4,  R, 1,  DS4, 5,
-            R, 1,  DS4, 8,  R, 2,  B3, 8,  R, 12,  E4, 9,
-            R, 12,  DS4, 8,  R, 13,  CS4, 8,  R, 12,  B3, 8,
-            R, 23,  CS4, 8,  R, 13,  CS4, 8,  R, 2,  GS4, 8,
-            R, 2,  B4, 8,  R, 2,  AS4, 27,  R, 4,  CS4, 9,
-            R, 12,  CS4, 8,  R, 2,  GS4, 8,  R, 2,  B4, 9,
-            R, 2,  AS4, 8,  R, 2,  B4, 8,  R, 2,  CS5, 9,
-            R, 12,  CS5, 49,  R, 13,  B4, 8,  R, 2,  E5, 16,
-            R, 4,  CS5, 17,  R, 4,  B4, 16,  R, 5,  CS5, 16,
-            R, 4,  B4, 43,  R, 9,  B4, 8,  R, 2,  CS5, 29,
-            R, 2,  GS4, 8,  R, 2,  A4, 8,  R, 2,  GS4, 9,
-            R, 2,  E4, 8,  R, 12,  E4, 8,  R, 2,  GS4, 9,
-            R, 2,  B4, 8,  R, 2,  CS5, 49,  R, 13,  B4, 8,
-            R, 2,  E5, 16,  R, 5,  CS5, 16,  R, 4,  B4, 17,
-            R, 4,  CS5, 16,  R, 4,  B4, 43,  R, 9,  B4, 8,
-            R, 2,  GS4, 8,  R, 2,  B4, 9,  R, 2,  C5, 8,
-            R, 12,  C5, 8,  R, 2,  C5, 9,  R, 2,  DS5, 8,
-            R, 2,  GS5, 27,  R, 14,  E4, 4,  R, 1,  E4, 4,
-            R, 1,  E4, 9,  R, 2,  E4, 4,  R, 1,  E4, 4,
-            R, 1,  E4, 10,  CS4, 10,  R, 11,  CS4, 4,  R, 1,
-            CS4, 4,  R, 1,  E4, 8,  R, 2,  E4, 5,  R, 1,
-            E4, 4,  R, 1,  E4, 8,  R, 2,  CS4, 8,  R, 13,
-            GS4, 8,  R, 2,  FS4, 8,  R, 2,  GS4, 8,  R, 13,
-            E4, 4,  R, 1,  E4, 4,  R, 1,  E4, 8,  R, 2,
-            E4, 4,  R, 1,  E4, 5,  R, 1,  E4, 8,  R, 2,
-            CS4, 8,  R, 12,  GS4, 9,  R, 12,  FS4, 8,  R, 13,
-            E4, 8,  R, 12,  FS4, 8,  R, 33,  FS4, 4,  R, 1,
-            FS4, 5,  R, 1,  FS4, 8,  R, 2,  FS4, 4,  R, 1,
-            FS4, 4,  R, 1,  FS4, 8,  R, 2,  DS4, 9,  R, 12,
-            GS4, 8,  R, 13,  FS4, 8,  R, 12,  E4, 8,  R, 13,
-            DS4, 8,  R, 23,  CS4, 8,  R, 12,  CS4, 8,  R, 2,
-            GS4, 9,  R, 2,  B4, 8,  R, 2,  AS4, 27,  R, 4,
-            CS4, 8,  R, 12,  CS4, 9,  R, 2,  GS4, 8,  R, 2,
-            B4, 8,  R, 2,  AS4, 9,  R, 2,  DS5, 8,  R, 2,
-            E5, 8,  R, 12,  E4, 5,  R, 1,  E4, 4,  R, 1,
-            E4, 8,  R, 2,  E4, 4,  R, 1,  E4, 4,  R, 1,
-            E4, 10,  R, 1,  CS4, 9,  R, 11,  CS4, 4,  R, 1,
-            CS4, 4,  R, 1,  E4, 9,  R, 2,  E4, 4,  R, 1,
-            E4, 4,  R, 1,  E4, 8,  R, 2,  CS4, 9,  R, 12,
-            GS4, 8,  R, 2,  FS4, 8,  R, 2,  GS4, 9,  R, 12,
-            E4, 4,  R, 1,  E4, 4,  R, 1,  E4, 9,  R, 2,
-            E4, 4,  R, 1,  E4, 4,  R, 1,  E4, 8,  R, 2,
-            CS4, 8,  R, 13,  GS4, 8,  R, 12,  FS4, 9,  R, 12,
-            E4, 8,  R, 12,  FS4, 9,  R, 33,  FS4, 4,  R, 1,
-            FS4, 4,  R, 1,  FS4, 8,  R, 2,  FS4, 4,  R, 1,
-            FS4, 4,  R, 1,  FS4, 9,  R, 2,  DS4, 8,  R, 12,
-            GS4, 9,  R, 12,  FS4, 8,  R, 12,  E4, 9,  R, 12,
-            DS4, 8,  R, 13,  CS4, 8,  R, 12,  CS4, 8,  R, 2,
-            GS4, 9,  R, 2,  B4, 8,  R, 2,  AS4, 39,  R, 2,
-            CS4, 8,  R, 13,  CS4, 8,  R, 2,  GS4, 8,  R, 2,
-            B4, 9,  R, 2,  AS4, 8,  R, 2,  DS5, 8,  R, 2,
-            E5, 8,  R, 13,  CS5, 49,  R, 12,  B4, 9,  R, 2,
-            E5, 16,  R, 4,  CS5, 17,  R, 4,  B4, 16,  R, 4,
-            CS5, 17,  R, 4,  B4, 43,  R, 8,  B4, 9,  R, 2,
-            CS5, 29,  R, 2,  GS4, 8,  R, 2,  A4, 8,  R, 2,
-            GS4, 8,  R, 2,  E4, 9,  R, 12,  E4, 8,  R, 2,
-            GS4, 9,  R, 2,  B4, 8,  R, 2,  CS5, 49,  R, 13,
-            B4, 8,  R, 2,  E5, 16,  R, 4,  CS5, 17,  R, 4,
-            B4, 16,  R, 5,  CS5, 16,  R, 4,  B4, 43,  R, 9,
-            B4, 8,  R, 2,  GS4, 8,  R, 2,  B4, 8,  R, 2,
-            C5, 9,  R, 12,  C5, 8,  R, 2,  C5, 9,  R, 2,
-            DS5, 8,  R, 2,  GS5, 20,  CS4, 19,  R, 2,  CS4, 8,
-            R, 2,  CS4, 9,  R, 2,  B3, 8,  R, 2,  CS4, 16,
-            R, 4,  A4, 9,  R, 2,  FS4, 37,  R, 4,  E4, 16,
-            R, 4,  DS4, 17,  R, 4,  DS4, 8,  R, 13,  E4, 8,
-            R, 2,  E4, 8,  R, 12,  E4, 9,  R, 22,  DS4, 9,
-            R, 12,  E4, 8,  R, 2,  E4, 8,  R, 13,  E4, 8,
-            R, 12,  DS4, 9,  R, 2,  CS4, 8,  R, 12,  CS4, 8,
-            R, 2,  CS4, 9,  R, 2,  B3, 8,  R, 2,  CS4, 19,
-            R, 2,  A4, 8,  R, 2,  FS4, 37,  R, 4,  E4, 16,
-            R, 5,  DS4, 16,  R, 14,  B3, 9,  R, 2,  CS4, 8,
-            R, 2,  B3, 8,  R, 2,  GS3, 118,
-            R, 16
-        );
-        return t;
-    }
+  // hardware volume (0-15) to amplitude
+  private static final double PULSE_STEP = 1.0 / 15;
+  private static final double NOISE_STEP = 1.0 / 15;
 
-    @Override
-    public Track getBass() {
-        Track t = new Track().withDefaults(BASS_VOL, BASS_DUTY);
-        t.addNotes(
-            CS4, 8,  R, 2,  CS4, 4,  R, 1,  CS4, 5,  R, 1,
-            CS4, 8,  R, 2,  CS4, 4,  R, 1,  CS4, 4,  R, 1,
-            CS4, 8,  R, 2,  CS4, 5,  R, 1,  CS4, 4,  R, 1,
-            CS4, 8,  R, 2,  CS4, 4,  R, 1,  CS4, 4,  R, 1,
-            CS4, 9,  R, 2,  CS4, 4,  R, 1,  CS4, 4,  R, 1,
-            CS4, 8,  R, 2,  CS4, 4,  R, 1,  CS4, 4,  R, 1,
-            CS4, 9,  R, 2,  CS4, 4,  R, 1,  CS4, 4,  R, 1,
-            CS4, 8,  R, 2,  CS4, 4,  R, 1,  CS4, 5,  R, 1,
-            A3, 8,  R, 2,  A3, 4,  R, 1,  A3, 4,  R, 1,
-            A3, 8,  R, 2,  A3, 5,  R, 1,  A3, 4,  R, 1,
-            A3, 8,  R, 2,  A3, 4,  R, 1,  A3, 4,  R, 1,
-            A3, 9,  R, 2,  A3, 4,  R, 1,  A3, 4,  R, 1,
-            A3, 8,  R, 2,  A3, 4,  R, 1,  A3, 4,  R, 1,
-            A3, 9,  R, 2,  A3, 4,  R, 1,  A3, 4,  R, 1,
-            A3, 8,  R, 2,  A3, 4,  R, 1,  A3, 5,  R, 1,
-            A3, 8,  R, 2,  A3, 4,  R, 1,  A3, 4,  R, 1,
-            B3, 8,  R, 2,  B3, 5,  R, 1,  B3, 4,  R, 1,
-            B3, 8,  R, 2,  B3, 4,  R, 1,  B3, 4,  R, 1,
-            B3, 9,  R, 2,  B3, 4,  R, 1,  B3, 4,  R, 1,
-            B3, 8,  R, 2,  B3, 4,  R, 1,  B3, 4,  R, 1,
-            B3, 9,  R, 2,  B3, 4,  R, 1,  B3, 4,  R, 1,
-            B3, 8,  R, 2,  B3, 4,  R, 1,  B3, 5,  R, 1,
-            B3, 8,  R, 2,  B3, 4,  R, 1,  B3, 4,  R, 1,
-            B3, 8,  R, 2,  B3, 5,  R, 1,  B3, 4,  R, 1,
-            CS4, 8,  R, 2,  CS4, 4,  R, 1,  CS4, 4,  R, 1,
-            CS4, 9,  R, 2,  CS4, 4,  R, 1,  CS4, 4,  R, 1,
-            CS4, 8,  R, 2,  CS4, 4,  R, 1,  CS4, 4,  R, 1,
-            CS4, 9,  R, 2,  CS4, 4,  R, 1,  CS4, 4,  R, 1,
-            CS4, 8,  R, 2,  CS4, 4,  R, 1,  CS4, 5,  R, 1,
-            CS4, 8,  R, 2,  CS4, 4,  R, 1,  CS4, 4,  R, 1,
-            CS4, 8,  R, 2,  CS4, 5,  R, 1,  CS4, 4,  R, 1,
-            B3, 8,  R, 2,  CS4, 8,  R, 2,  CS4, 9,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 8,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 9,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 8,  R, 2,
-            CS4, 4,  R, 1,  CS4, 5,  R, 1,  CS4, 8,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 8,  R, 2,
-            CS4, 5,  R, 1,  CS4, 4,  R, 1,  CS4, 8,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 9,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  A3, 8,  R, 2,
-            A3, 4,  R, 1,  A3, 4,  R, 1,  A3, 9,  R, 2,
-            A3, 4,  R, 1,  A3, 4,  R, 1,  A3, 8,  R, 2,
-            A3, 4,  R, 1,  A3, 5,  R, 1,  A3, 8,  R, 2,
-            A3, 4,  R, 1,  A3, 4,  R, 1,  A3, 8,  R, 2,
-            A3, 5,  R, 1,  A3, 4,  R, 1,  A3, 8,  R, 2,
-            A3, 4,  R, 1,  A3, 4,  R, 1,  A3, 9,  R, 2,
-            A3, 4,  R, 1,  A3, 4,  R, 1,  A3, 8,  R, 2,
-            A3, 4,  R, 1,  A3, 4,  R, 1,  B3, 9,  R, 2,
-            B3, 4,  R, 1,  B3, 4,  R, 1,  B3, 8,  R, 2,
-            B3, 4,  R, 1,  B3, 5,  R, 1,  B3, 8,  R, 2,
-            B3, 4,  R, 1,  B3, 4,  R, 1,  B3, 8,  R, 2,
-            B3, 5,  R, 1,  B3, 4,  R, 1,  B3, 8,  R, 2,
-            B3, 4,  R, 1,  B3, 4,  R, 1,  B3, 9,  R, 2,
-            B3, 4,  R, 1,  B3, 4,  R, 1,  B3, 8,  R, 2,
-            B3, 4,  R, 1,  B3, 4,  R, 1,  B3, 9,  R, 2,
-            B3, 4,  R, 1,  B3, 4,  R, 1,  CS4, 8,  R, 2,
-            CS4, 4,  R, 1,  CS4, 5,  R, 1,  CS4, 8,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 8,  R, 2,
-            CS4, 5,  R, 1,  CS4, 4,  R, 1,  CS4, 8,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 9,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 8,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 9,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  B3, 8,  R, 2,
-            CS4, 9,  R, 2,  D4, 8,  R, 2,  D4, 4,  R, 1,
-            D4, 4,  R, 1,  D4, 8,  R, 2,  D4, 5,  R, 1,
-            D4, 4,  R, 1,  D4, 8,  R, 2,  A4, 4,  R, 1,
-            A4, 4,  R, 1,  FS4, 4,  R, 1,  FS4, 5,  R, 1,
-            FS4, 4,  R, 16,  D4, 4,  R, 1,  D4, 4,  R, 1,
-            FS4, 9,  R, 2,  D4, 4,  R, 1,  D4, 4,  R, 1,
-            CS5, 8,  R, 2,  D4, 9,  R, 2,  A4, 8,  R, 2,
-            D4, 4,  R, 1,  D4, 4,  R, 1,  CS4, 8,  R, 2,
-            CS4, 5,  R, 1,  CS4, 4,  R, 1,  CS4, 8,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 9,  R, 2,
-            GS4, 4,  R, 1,  GS4, 4,  R, 1,  E4, 4,  R, 1,
-            E4, 4,  R, 1,  B4, 4,  R, 17,  CS4, 4,  R, 1,
-            CS4, 4,  R, 1,  E4, 8,  R, 2,  CS4, 4,  R, 1,
-            CS4, 5,  R, 1,  B4, 8,  R, 2,  E4, 4,  R, 1,
-            E4, 4,  R, 1,  GS4, 8,  R, 2,  CS4, 5,  R, 1,
-            CS4, 4,  R, 1,  D4, 8,  R, 2,  D4, 4,  R, 1,
-            D4, 4,  R, 1,  D4, 9,  R, 2,  D4, 4,  R, 1,
-            D4, 4,  R, 1,  D4, 8,  R, 2,  A4, 4,  R, 1,
-            A4, 4,  R, 1,  FS4, 5,  R, 1,  FS4, 4,  R, 1,
-            FS4, 4,  R, 16,  D4, 4,  R, 1,  D4, 5,  R, 1,
-            FS4, 8,  R, 2,  D4, 4,  R, 1,  D4, 4,  R, 1,
-            CS5, 8,  R, 2,  D4, 9,  R, 2,  A4, 8,  R, 2,
-            D4, 4,  R, 1,  D4, 4,  R, 1,  B3, 9,  R, 2,
-            B3, 4,  R, 1,  B3, 4,  R, 1,  B3, 8,  R, 2,
-            B3, 4,  R, 1,  B3, 4,  R, 1,  B3, 9,  R, 2,
-            B3, 4,  R, 1,  B3, 4,  R, 1,  B3, 8,  R, 2,
-            C4, 9,  R, 12,  C4, 8,  R, 2,  C4, 8,  R, 2,
-            C4, 9,  R, 2,  C4, 24,  R, 17,  CS4, 8,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 9,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 8,  R, 2,
-            CS4, 4,  R, 1,  CS4, 5,  R, 1,  CS4, 8,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 8,  R, 2,
-            CS4, 5,  R, 1,  CS4, 4,  R, 1,  CS4, 8,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 9,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 8,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  A3, 9,  R, 2,
-            A3, 4,  R, 1,  A3, 4,  R, 1,  A3, 8,  R, 2,
-            A3, 4,  R, 1,  A3, 5,  R, 1,  A3, 8,  R, 2,
-            A3, 4,  R, 1,  A3, 4,  R, 1,  A3, 8,  R, 2,
-            A3, 5,  R, 1,  A3, 4,  R, 1,  A3, 8,  R, 2,
-            A3, 4,  R, 1,  A3, 4,  R, 1,  A3, 9,  R, 2,
-            A3, 4,  R, 1,  A3, 4,  R, 1,  A3, 8,  R, 2,
-            A3, 4,  R, 1,  A3, 4,  R, 1,  A3, 9,  R, 2,
-            A3, 4,  R, 1,  A3, 4,  R, 1,  B3, 8,  R, 2,
-            B3, 4,  R, 1,  B3, 5,  R, 1,  B3, 8,  R, 2,
-            B3, 4,  R, 1,  B3, 4,  R, 1,  B3, 8,  R, 2,
-            B3, 5,  R, 1,  B3, 4,  R, 1,  B3, 8,  R, 2,
-            B3, 4,  R, 1,  B3, 4,  R, 1,  B3, 9,  R, 2,
-            B3, 4,  R, 1,  B3, 4,  R, 1,  B3, 8,  R, 2,
-            B3, 4,  R, 1,  B3, 4,  R, 1,  B3, 9,  R, 2,
-            B3, 4,  R, 1,  B3, 4,  R, 1,  B3, 8,  R, 2,
-            B3, 4,  R, 1,  B3, 5,  R, 1,  CS4, 8,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 8,  R, 2,
-            CS4, 5,  R, 1,  CS4, 4,  R, 1,  CS4, 8,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 9,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 8,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 9,  R, 2,
-            CS4, 4,  R, 1,  CS4, 4,  R, 1,  CS4, 8,  R, 2,
-            CS4, 4,  R, 1,  CS4, 5,  R, 1,  B3, 8,  R, 2,
-            CS4, 8,  R, 2,  CS4, 8,  R, 2,  CS4, 5,  R, 1,
-            CS4, 4,  R, 1,  CS4, 8,  R, 2,  CS4, 4,  R, 1,
-            CS4, 4,  R, 1,  CS4, 9,  R, 2,  CS4, 4,  R, 1,
-            CS4, 4,  R, 1,  CS4, 8,  R, 2,  CS4, 4,  R, 1,
-            CS4, 4,  R, 1,  CS4, 9,  R, 2,  CS4, 4,  R, 1,
-            CS4, 4,  R, 1,  CS4, 8,  R, 2,  CS4, 4,  R, 1,
-            CS4, 5,  R, 1,  CS4, 8,  R, 2,  CS4, 4,  R, 1,
-            CS4, 4,  R, 1,  CS4, 8,  R, 2,  CS4, 5,  R, 1,
-            CS4, 4,  R, 1,  A3, 8,  R, 2,  A3, 4,  R, 1,
-            A3, 4,  R, 1,  A3, 9,  R, 2,  A3, 4,  R, 1,
-            A3, 4,  R, 1,  A3, 8,  R, 2,  A3, 4,  R, 1,
-            A3, 4,  R, 1,  A3, 9,  R, 2,  A3, 4,  R, 1,
-            A3, 4,  R, 1,  A3, 8,  R, 2,  A3, 4,  R, 1,
-            A3, 5,  R, 1,  A3, 8,  R, 2,  A3, 4,  R, 1,
-            A3, 4,  R, 1,  A3, 8,  R, 2,  A3, 5,  R, 1,
-            A3, 4,  R, 1,  A3, 8,  R, 2,  A3, 4,  R, 1,
-            A3, 4,  R, 1,  B3, 9,  R, 2,  B3, 4,  R, 1,
-            B3, 4,  R, 1,  B3, 8,  R, 2,  B3, 4,  R, 1,
-            B3, 4,  R, 1,  B3, 9,  R, 2,  B3, 4,  R, 1,
-            B3, 4,  R, 1,  B3, 8,  R, 2,  B3, 4,  R, 1,
-            B3, 5,  R, 1,  B3, 8,  R, 2,  B3, 4,  R, 1,
-            B3, 4,  R, 1,  B3, 8,  R, 2,  B3, 5,  R, 1,
-            B3, 4,  R, 1,  B3, 8,  R, 2,  B3, 4,  R, 1,
-            B3, 4,  R, 1,  B3, 9,  R, 2,  B3, 4,  R, 1,
-            B3, 4,  R, 1,  CS4, 8,  R, 2,  CS4, 4,  R, 1,
-            CS4, 4,  R, 1,  CS4, 9,  R, 2,  CS4, 4,  R, 1,
-            CS4, 4,  R, 1,  CS4, 8,  R, 2,  CS4, 4,  R, 1,
-            CS4, 5,  R, 1,  CS4, 8,  R, 2,  CS4, 4,  R, 1,
-            CS4, 4,  R, 1,  CS4, 8,  R, 2,  CS4, 5,  R, 1,
-            CS4, 4,  R, 1,  CS4, 8,  R, 2,  CS4, 4,  R, 1,
-            CS4, 4,  R, 1,  CS4, 9,  R, 2,  CS4, 4,  R, 1,
-            CS4, 4,  R, 1,  B3, 8,  R, 2,  CS4, 8,  R, 2,
-            D4, 9,  R, 2,  D4, 4,  R, 1,  D4, 4,  R, 1,
-            D4, 8,  R, 2,  D4, 4,  R, 1,  D4, 5,  R, 1,
-            D4, 8,  R, 2,  A4, 4,  R, 1,  A4, 4,  R, 1,
-            FS4, 4,  R, 1,  FS4, 4,  R, 1,  FS4, 5,  R, 16,
-            D4, 4,  R, 1,  D4, 4,  R, 1,  FS4, 9,  R, 2,
-            D4, 4,  R, 1,  D4, 4,  R, 1,  CS5, 8,  R, 2,
-            D4, 8,  R, 2,  A4, 9,  R, 2,  D4, 4,  R, 1,
-            D4, 4,  R, 1,  CS4, 8,  R, 2,  CS4, 4,  R, 1,
-            CS4, 5,  R, 1,  CS4, 8,  R, 2,  CS4, 4,  R, 1,
-            CS4, 4,  R, 1,  CS4, 8,  R, 2,  GS4, 5,  R, 1,
-            GS4, 4,  R, 1,  E4, 4,  R, 1,  E4, 4,  R, 1,
-            B4, 4,  R, 17,  CS4, 4,  R, 1,  CS4, 4,  R, 1,
-            E4, 8,  R, 2,  CS4, 4,  R, 1,  CS4, 4,  R, 1,
-            B4, 9,  R, 2,  E4, 4,  R, 1,  E4, 4,  R, 1,
-            GS4, 8,  R, 2,  CS4, 4,  R, 1,  CS4, 5,  R, 1,
-            D4, 8,  R, 2,  D4, 4,  R, 1,  D4, 4,  R, 1,
-            D4, 8,  R, 2,  D4, 5,  R, 1,  D4, 4,  R, 1,
-            D4, 8,  R, 2,  A4, 4,  R, 1,  A4, 4,  R, 1,
-            FS4, 4,  R, 1,  FS4, 5,  R, 1,  FS4, 4,  R, 16,
-            D4, 4,  R, 1,  D4, 4,  R, 1,  FS4, 9,  R, 2,
-            D4, 4,  R, 1,  D4, 4,  R, 1,  CS5, 8,  R, 2,
-            D4, 9,  R, 2,  A4, 8,  R, 2,  D4, 4,  R, 1,
-            D4, 4,  R, 1,  B3, 8,  R, 2,  B3, 5,  R, 1,
-            B3, 4,  R, 1,  B3, 8,  R, 2,  B3, 4,  R, 1,
-            B3, 4,  R, 1,  B3, 9,  R, 2,  B3, 4,  R, 1,
-            B3, 4,  R, 1,  B3, 8,  R, 2,  C4, 8,  R, 13,
-            C4, 8,  R, 2,  C4, 8,  R, 2,  C4, 9,  R, 2,
-            C4, 24,  R, 6,  A3, 19,  R, 2,  A3, 4,  R, 1,
-            A3, 4,  R, 1,  A3, 9,  R, 2,  A3, 4,  R, 1,
-            A3, 4,  R, 1,  A3, 8,  R, 2,  A3, 9,  R, 1,
-            A3, 9,  R, 2,  B3, 18,  R, 2,  B3, 4,  R, 1,
-            B3, 5,  R, 1,  B3, 8,  R, 2,  B3, 4,  R, 1,
-            B3, 4,  R, 1,  B3, 8,  R, 2,  B3, 5,  R, 1,
-            B3, 4,  R, 1,  B3, 8,  R, 2,  CS3, 19,  R, 2,
-            CS4, 8,  R, 2,  DS3, 8,  R, 2,  DS4, 8,  R, 2,
-            E3, 9,  R, 2,  E4, 8,  R, 2,  DS3, 8,  R, 2,
-            CS3, 19,  R, 2,  CS4, 8,  R, 2,  DS3, 8,  R, 2,
-            DS4, 9,  R, 2,  E3, 8,  R, 2,  E4, 8,  R, 2,
-            DS3, 9,  R, 2,  A3, 18,  R, 2,  A3, 4,  R, 1,
-            A3, 4,  R, 1,  A3, 9,  R, 2,  A3, 4,  R, 1,
-            A3, 4,  R, 1,  A3, 8,  R, 2,  A3, 4,  R, 1,
-            A3, 5,  R, 1,  A3, 8,  R, 2,  B3, 18,  R, 2,
-            B3, 5,  R, 1,  B3, 4,  R, 1,  B3, 8,  R, 2,
-            B3, 4,  R, 1,  B3, 4,  R, 1,  B3, 9,  R, 2,
-            B3, 4,  R, 1,  B3, 4,  R, 1,  B3, 8,  R, 2,
-            C4, 8,  R, 2,  CS4, 9,  R, 53,  B3, 8,  R, 2,
-            CS4, 9,  R, 12,  B3, 8,  R, 2,  CS4, 17,  R, 4,
-            B3, 8,  R, 2,  C4, 8,  R, 2,  CS4, 17,
-            R, 4
-        );
-        return t;
-    }
+  @Override
+  public int getLoopStartFrames() {
+    return PLAY_ONCE_BARS * BAR;
+  }
 
-    @Override
-    public Track getDrums() {
-        Track t = new Track().withDefaults(DRUM_VOL, DRUM_DUTY);
-        t.addNotes(
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 3,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 7,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,
-            HIHAT, 3,  R, 8,  SNARE, 3,  R, 2,  SNARE, 3,  R, 2,
-            SNARE, 3,  R, 2,  SNARE, 3,  R, 2,  SNARE, 3,  R, 2,
-            SNARE, 3,  R, 3,  SNARE, 3,  R, 2,  SNARE, 3,  R, 2,
-            C3, 3,  R, 2,  C3, 3,  R, 2,  C3, 3,  R, 7,
-            HIHAT, 3,  R, 3,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 7,
-            HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 8,
-            HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 7,
-            HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,  HIHAT, 3,  R, 8,
-            HIHAT, 3,  R, 2,  HIHAT, 3,  R, 2,  HIHAT, 0
-        );
-        return t;
+  /* === LEAD (pulse 1) === */
+
+  @Override
+  public Track getLead() {
+    Track t = new Track();
+    // bar 0
+    t.addRegs(PULSE_STEP, p1Bar00());
+    t.addRegs(PULSE_STEP, p1Bar01());
+    t.addRegs(PULSE_STEP, p1Bar02());
+    t.addRegs(PULSE_STEP, p1Bar03());
+    t.addRegs(PULSE_STEP, p1Bar04());
+    t.addRegs(PULSE_STEP, p1Bar05());
+    t.addRegs(PULSE_STEP, p1Bar06());
+    t.addRegs(PULSE_STEP, p1Bar07());
+    t.addRegs(PULSE_STEP, p1Bar08());
+    t.addRegs(PULSE_STEP, p1Bar01());
+    t.addRegs(PULSE_STEP, p1Bar02());
+    t.addRegs(PULSE_STEP, p1Bar03());
+    t.addRegs(PULSE_STEP, p1Bar04());
+    t.addRegs(PULSE_STEP, p1Bar05());
+    t.addRegs(PULSE_STEP, p1Bar06());
+    t.addRegs(PULSE_STEP, p1Bar15());
+    t.addRegs(PULSE_STEP, p1Bar16());
+    t.addRegs(PULSE_STEP, p1Bar17());
+    t.addRegs(PULSE_STEP, p1Bar18());
+    t.addRegs(PULSE_STEP, p1Bar19());
+    t.addRegs(PULSE_STEP, p1Bar20());
+    t.addRegs(PULSE_STEP, p1Bar21());
+    t.addRegs(PULSE_STEP, p1Bar22());
+    t.addRegs(PULSE_STEP, p1Bar23());
+    t.addRegs(PULSE_STEP, p1Bar24());
+    t.addRegs(PULSE_STEP, p1Bar25());
+    t.addRegs(PULSE_STEP, p1Bar26());
+    t.addRegs(PULSE_STEP, p1Bar27());
+    t.addRegs(PULSE_STEP, p1Bar28());
+    t.addRegs(PULSE_STEP, p1Bar29());
+    t.addRegs(PULSE_STEP, p1Bar30());
+    t.addRegs(PULSE_STEP, p1Bar31());
+    t.addRegs(PULSE_STEP, p1Bar32());
+    t.addRegs(PULSE_STEP, p1Bar33());
+    t.addRegs(PULSE_STEP, p1Bar34());
+    t.addRegs(PULSE_STEP, p1Bar35());
+    t.addRegs(PULSE_STEP, p1Bar36());
+    t.addRegs(PULSE_STEP, p1Bar37());
+    t.addRegs(PULSE_STEP, p1Bar38());
+    t.addRegs(PULSE_STEP, p1Bar39());
+    t.addRegs(PULSE_STEP, p1Bar40());
+    t.addRegs(PULSE_STEP, p1Bar41());
+    t.addRegs(PULSE_STEP, p1Bar42());
+    t.addRegs(PULSE_STEP, p1Bar43());
+    t.addRegs(PULSE_STEP, p1Bar44());
+    t.addRegs(PULSE_STEP, p1Bar45());
+    t.addRegs(PULSE_STEP, p1Bar46());
+    t.addRegs(PULSE_STEP, p1Bar47());
+    t.addRegs(PULSE_STEP, p1Bar48());
+    t.addRegs(PULSE_STEP, p1Bar49());
+    t.addRegs(PULSE_STEP, p1Bar50());
+    t.addRegs(PULSE_STEP, p1Bar51());
+    t.addRegs(PULSE_STEP, p1Bar48());
+    t.addRegs(PULSE_STEP, p1Bar53());
+    t.addRegs(PULSE_STEP, p1Bar54());
+    t.addRegs(PULSE_STEP, p1Bar55());
+    return t;
+  }
+
+  private static int[][] p1Bar00() {
+    return new int[][] {
+      {403, 0, 3, 14, 1}, {403, 0, 4, 13, 1}, {403, 0, 2, 12, 1},
+      {0, 0, 1, 0, 0}, {339, 0, 3, 14, 1}, {339, 0, 1, 13, 1}, {0, 0, 1, 0, 0},
+      {339, 0, 3, 14, 1}, {339, 0, 1, 13, 1}, {0, 0, 1, 0, 0},
+      {339, 0, 3, 14, 1}, {339, 0, 4, 13, 1}, {339, 0, 2, 12, 1},
+      {0, 0, 1, 0, 0}, {339, 0, 3, 14, 1}, {339, 0, 1, 13, 1}, {0, 0, 1, 0, 0},
+      {339, 0, 3, 14, 1}, {339, 0, 1, 13, 1}, {0, 0, 1, 0, 0},
+      {339, 0, 3, 14, 1}, {339, 0, 4, 13, 1}, {339, 0, 2, 12, 1},
+      {0, 0, 1, 0, 0}, {403, 0, 3, 14, 1}, {403, 0, 4, 13, 1},
+      {403, 0, 2, 12, 1}, {0, 0, 11, 0, 0}, {403, 0, 3, 14, 1},
+      {403, 0, 1, 13, 1}, {0, 0, 1, 0, 0}, {403, 0, 3, 14, 1},
+      {403, 0, 1, 13, 1}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar01() {
+    return new int[][] {
+      {339, 0, 3, 14, 1}, {339, 0, 4, 13, 1}, {339, 0, 2, 12, 1},
+      {0, 0, 1, 0, 0}, {339, 0, 3, 14, 1}, {339, 0, 1, 13, 1}, {0, 0, 1, 0, 0},
+      {339, 0, 3, 14, 1}, {339, 0, 1, 13, 1}, {0, 0, 1, 0, 0},
+      {339, 0, 3, 14, 1}, {339, 0, 4, 13, 1}, {339, 0, 2, 12, 1},
+      {0, 0, 1, 0, 0}, {403, 0, 3, 14, 1}, {403, 0, 4, 13, 1},
+      {403, 0, 2, 12, 1}, {0, 0, 11, 0, 0}, {269, 0, 3, 14, 1},
+      {269, 0, 4, 13, 1}, {269, 0, 2, 12, 1}, {0, 0, 1, 0, 0},
+      {302, 0, 3, 14, 1}, {302, 0, 4, 13, 1}, {302, 0, 2, 12, 1},
+      {0, 0, 1, 0, 0}, {269, 0, 3, 14, 1}, {269, 0, 4, 13, 1},
+      {269, 0, 2, 12, 1}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar02() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {339, 0, 3, 14, 1}, {339, 0, 1, 13, 1}, {0, 0, 1, 0, 0},
+      {339, 0, 3, 14, 1}, {339, 0, 1, 13, 1}, {0, 0, 1, 0, 0},
+      {339, 0, 3, 14, 1}, {339, 0, 4, 13, 1}, {339, 0, 2, 12, 1},
+      {0, 0, 1, 0, 0}, {339, 0, 3, 14, 1}, {339, 0, 1, 13, 1}, {0, 0, 1, 0, 0},
+      {339, 0, 3, 14, 1}, {339, 0, 1, 13, 1}, {0, 0, 1, 0, 0},
+      {339, 0, 3, 14, 1}, {339, 0, 4, 13, 1}, {339, 0, 2, 12, 1},
+      {0, 0, 1, 0, 0}, {403, 0, 3, 14, 1}, {403, 0, 4, 13, 1},
+      {403, 0, 2, 12, 1}, {0, 0, 11, 0, 0}, {269, 0, 3, 14, 1},
+      {269, 0, 4, 13, 1}, {269, 0, 2, 12, 1}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar03() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {302, 0, 3, 14, 1}, {302, 0, 4, 13, 1},
+      {302, 0, 2, 12, 1}, {0, 0, 11, 0, 0}, {339, 0, 3, 14, 1},
+      {339, 0, 4, 13, 1}, {339, 0, 2, 12, 1}, {0, 0, 11, 0, 0},
+      {302, 0, 3, 14, 1}, {302, 0, 4, 13, 1}, {302, 0, 2, 12, 1},
+      {0, 0, 21, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar04() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {302, 0, 3, 14, 1}, {302, 0, 1, 13, 1}, {0, 0, 1, 0, 0},
+      {302, 0, 3, 14, 1}, {302, 0, 1, 13, 1}, {0, 0, 1, 0, 0},
+      {302, 0, 3, 14, 1}, {302, 0, 4, 13, 1}, {302, 0, 2, 12, 1},
+      {0, 0, 1, 0, 0}, {302, 0, 3, 14, 1}, {302, 0, 1, 13, 1}, {0, 0, 1, 0, 0},
+      {302, 0, 3, 14, 1}, {302, 0, 1, 13, 1}, {0, 0, 1, 0, 0},
+      {302, 0, 3, 14, 1}, {302, 0, 4, 13, 1}, {302, 0, 2, 12, 1},
+      {0, 0, 1, 0, 0}, {359, 0, 3, 14, 1}, {359, 0, 4, 13, 1},
+      {359, 0, 2, 12, 1}, {0, 0, 11, 0, 0}, {269, 0, 3, 14, 1},
+      {269, 0, 4, 13, 1}, {269, 0, 2, 12, 1}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar05() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {302, 0, 3, 14, 1}, {302, 0, 4, 13, 1},
+      {302, 0, 2, 12, 1}, {0, 0, 11, 0, 0}, {339, 0, 3, 14, 1},
+      {339, 0, 4, 13, 1}, {339, 0, 2, 12, 1}, {0, 0, 11, 0, 0},
+      {359, 0, 3, 14, 1}, {359, 0, 4, 13, 1}, {359, 0, 2, 12, 1},
+      {0, 0, 11, 0, 0}, {403, 0, 3, 14, 1}, {403, 0, 4, 13, 1},
+      {403, 0, 2, 12, 1}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar06() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {403, 0, 3, 14, 1}, {403, 0, 4, 13, 1},
+      {403, 0, 2, 12, 1}, {0, 0, 1, 0, 0}, {269, 0, 3, 14, 1},
+      {269, 0, 4, 13, 1}, {269, 0, 2, 12, 1}, {0, 0, 1, 0, 0},
+      {226, 0, 3, 14, 1}, {226, 0, 4, 13, 1}, {226, 0, 2, 12, 1},
+      {0, 0, 1, 0, 0}, {240, 0, 3, 14, 1}, {240, 0, 4, 13, 1},
+      {240, 0, 4, 12, 1}, {240, 0, 4, 11, 1}, {240, 0, 4, 10, 1},
+      {240, 0, 4, 9, 1}, {240, 0, 4, 8, 1}, {240, 0, 2, 7, 1}, {0, 0, 1, 0, 0},
+      {403, 0, 3, 14, 1}, {403, 0, 4, 13, 1}, {403, 0, 2, 12, 1},
+      {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar07() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {403, 0, 3, 14, 1}, {403, 0, 4, 13, 1},
+      {403, 0, 2, 12, 1}, {0, 0, 1, 0, 0}, {269, 0, 3, 14, 1},
+      {269, 0, 4, 13, 1}, {269, 0, 2, 12, 1}, {0, 0, 1, 0, 0},
+      {226, 0, 3, 14, 1}, {226, 0, 4, 13, 1}, {226, 0, 2, 12, 1},
+      {0, 0, 1, 0, 0}, {240, 0, 3, 14, 1}, {240, 0, 4, 13, 1},
+      {240, 0, 2, 12, 1}, {0, 0, 11, 0, 0}, {179, 0, 3, 14, 1},
+      {179, 0, 4, 13, 1}, {179, 0, 2, 12, 1}, {0, 0, 1, 0, 0},
+      {169, 0, 3, 14, 1}, {169, 0, 4, 13, 1}, {169, 0, 2, 12, 1},
+      {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar08() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {339, 0, 3, 14, 1}, {339, 0, 1, 13, 1}, {0, 0, 1, 0, 0},
+      {339, 0, 3, 14, 1}, {339, 0, 1, 13, 1}, {0, 0, 1, 0, 0},
+      {339, 0, 3, 14, 1}, {339, 0, 4, 13, 1}, {339, 0, 2, 12, 1},
+      {0, 0, 1, 0, 0}, {339, 0, 3, 14, 1}, {339, 0, 1, 13, 1}, {0, 0, 1, 0, 0},
+      {339, 0, 3, 14, 1}, {339, 0, 1, 13, 1}, {0, 0, 1, 0, 0},
+      {339, 0, 3, 14, 1}, {339, 0, 4, 13, 1}, {339, 0, 2, 12, 1},
+      {0, 0, 1, 0, 0}, {403, 0, 3, 14, 1}, {403, 0, 4, 13, 1},
+      {403, 0, 2, 12, 1}, {0, 0, 11, 0, 0}, {403, 0, 3, 14, 1},
+      {403, 0, 1, 13, 1}, {0, 0, 1, 0, 0}, {403, 0, 3, 14, 1},
+      {403, 0, 1, 13, 1}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar15() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {403, 0, 3, 14, 1}, {403, 0, 4, 13, 1},
+      {403, 0, 2, 12, 1}, {0, 0, 1, 0, 0}, {269, 0, 3, 14, 1},
+      {269, 0, 4, 13, 1}, {269, 0, 2, 12, 1}, {0, 0, 1, 0, 0},
+      {226, 0, 3, 14, 1}, {226, 0, 4, 13, 1}, {226, 0, 2, 12, 1},
+      {0, 0, 1, 0, 0}, {240, 0, 3, 14, 1}, {240, 0, 4, 13, 1},
+      {240, 0, 2, 12, 1}, {0, 0, 11, 0, 0}, {226, 0, 3, 14, 1},
+      {226, 0, 4, 13, 1}, {226, 0, 2, 12, 1}, {0, 0, 1, 0, 0},
+      {201, 0, 10, 14, 2}
+    };
+  }
+
+  private static int[][] p1Bar16() {
+    return new int[][] {
+      {201, 0, 5, 14, 2}, {201, 0, 16, 13, 2}, {201, 0, 16, 12, 2},
+      {201, 0, 16, 11, 2}, {201, 0, 6, 10, 2}, {0, 0, 1, 0, 0},
+      {226, 0, 9, 14, 2}, {0, 0, 1, 0, 0}, {169, 0, 10, 14, 2}
+    };
+  }
+
+  private static int[][] p1Bar17() {
+    return new int[][] {
+      {169, 0, 5, 14, 2}, {169, 0, 4, 13, 2}, {0, 0, 1, 0, 0},
+      {201, 0, 15, 14, 2}, {201, 0, 4, 13, 2}, {0, 0, 1, 0, 0},
+      {226, 0, 15, 14, 2}, {226, 0, 4, 13, 2}, {0, 0, 1, 0, 0},
+      {201, 0, 15, 14, 2}, {201, 0, 4, 13, 2}, {0, 0, 11, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar18() {
+    return new int[][] {
+      {226, 0, 15, 14, 2}, {226, 0, 16, 13, 2}, {226, 0, 8, 12, 2},
+      {0, 0, 1, 0, 0}, {226, 0, 9, 14, 2}, {0, 0, 1, 0, 0}, {201, 0, 15, 14, 2},
+      {201, 0, 14, 13, 2}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar19() {
+    return new int[][] {
+      {269, 0, 9, 14, 2}, {0, 0, 1, 0, 0}, {254, 0, 9, 14, 2}, {0, 0, 1, 0, 0},
+      {269, 0, 9, 14, 2}, {0, 0, 1, 0, 0}, {339, 0, 9, 14, 2}, {0, 0, 11, 0, 0},
+      {339, 0, 9, 14, 2}, {0, 0, 1, 0, 0}, {269, 0, 9, 14, 2}, {0, 0, 1, 0, 0},
+      {226, 0, 9, 14, 2}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar20() {
+    return new int[][] {
+      {201, 0, 15, 14, 2}, {201, 0, 16, 13, 2}, {201, 0, 16, 12, 2},
+      {201, 0, 12, 11, 2}, {0, 0, 1, 0, 0}, {226, 0, 9, 14, 2}, {0, 0, 1, 0, 0},
+      {169, 0, 10, 14, 2}
+    };
+  }
+
+  private static int[][] p1Bar21() {
+    return new int[][] {
+      {169, 0, 5, 14, 2}, {169, 0, 4, 13, 2}, {0, 0, 1, 0, 0},
+      {201, 0, 15, 14, 2}, {201, 0, 4, 13, 2}, {0, 0, 1, 0, 0},
+      {226, 0, 15, 14, 2}, {226, 0, 4, 13, 2}, {0, 0, 1, 0, 0},
+      {201, 0, 15, 14, 2}, {201, 0, 4, 13, 2}, {0, 0, 1, 0, 0},
+      {226, 0, 10, 14, 2}
+    };
+  }
+
+  private static int[][] p1Bar22() {
+    return new int[][] {
+      {226, 0, 5, 14, 2}, {226, 0, 16, 13, 2}, {226, 0, 16, 12, 2},
+      {226, 0, 2, 11, 2}, {0, 0, 1, 0, 0}, {226, 0, 9, 14, 2}, {0, 0, 1, 0, 0},
+      {269, 0, 9, 14, 2}, {0, 0, 1, 0, 0}, {226, 0, 9, 14, 2}, {0, 0, 1, 0, 0},
+      {213, 0, 9, 14, 2}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar23() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {213, 0, 9, 14, 2}, {0, 0, 1, 0, 0}, {213, 0, 9, 14, 2},
+      {0, 0, 1, 0, 0}, {179, 0, 9, 14, 2}, {0, 0, 1, 0, 0}, {134, 0, 15, 14, 2},
+      {134, 0, 16, 13, 2}, {134, 0, 8, 12, 2}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar24() {
+    return new int[][] {
+      {540, -2, 3, 15, 0}, {538, 2, 2, 15, 0}, {538, -2, 2, 15, 0},
+      {538, 2, 2, 15, 0}, {538, -2, 2, 15, 0}, {538, 2, 2, 15, 0},
+      {538, -2, 2, 15, 0}, {538, 2, 2, 15, 0}, {538, -2, 2, 15, 0},
+      {538, 0, 1, 15, 0}, {540, -2, 3, 12, 0}, {538, 2, 2, 12, 0},
+      {538, -2, 2, 12, 0}, {538, 2, 2, 12, 0}, {538, -2, 2, 12, 0},
+      {538, 2, 2, 12, 0}, {538, -2, 2, 12, 0}, {538, 2, 2, 12, 0},
+      {538, -2, 2, 12, 0}, {538, 2, 2, 12, 0}, {538, -2, 2, 9, 0},
+      {538, 2, 2, 9, 0}, {538, -2, 2, 9, 0}, {538, 2, 2, 9, 0},
+      {538, -2, 2, 9, 0}, {538, 2, 2, 9, 0}, {538, -2, 2, 9, 0},
+      {538, 2, 2, 9, 0}, {538, -2, 2, 9, 0}, {0, 0, 1, 0, 0},
+      {607, -2, 3, 15, 0}, {605, 2, 2, 15, 0}, {605, -2, 2, 15, 0},
+      {605, 2, 2, 15, 0}, {0, 0, 1, 0, 0}, {455, -2, 3, 15, 0},
+      {453, 2, 2, 15, 0}, {453, -2, 2, 15, 0}, {453, 2, 2, 15, 0},
+      {453, 0, 1, 15, 0}
+    };
+  }
+
+  private static int[][] p1Bar25() {
+    return new int[][] {
+      {451, 2, 3, 15, 0}, {453, -2, 2, 15, 0}, {453, 2, 2, 15, 0},
+      {453, -2, 2, 15, 0}, {0, 0, 1, 0, 0}, {510, -2, 3, 15, 0},
+      {508, 2, 2, 15, 0}, {508, -2, 2, 15, 0}, {508, 2, 2, 15, 0},
+      {508, -2, 2, 15, 0}, {508, 2, 2, 15, 0}, {508, -2, 2, 15, 0},
+      {508, 2, 2, 15, 0}, {508, -2, 2, 15, 0}, {0, 0, 1, 0, 0},
+      {540, -2, 3, 15, 0}, {538, 2, 2, 15, 0}, {538, -2, 2, 15, 0},
+      {538, 2, 2, 15, 0}, {538, -2, 2, 15, 0}, {538, 2, 2, 15, 0},
+      {538, -2, 2, 15, 0}, {538, 2, 2, 15, 0}, {538, -2, 2, 15, 0},
+      {0, 0, 1, 0, 0}, {510, -2, 3, 15, 0}, {508, 2, 2, 15, 0},
+      {508, -2, 2, 15, 0}, {508, 2, 2, 15, 0}, {508, -2, 2, 15, 0},
+      {508, 2, 2, 15, 0}, {508, -2, 2, 15, 0}, {508, 2, 2, 15, 0},
+      {508, -2, 2, 15, 0}, {0, 0, 1, 0, 0}, {540, -2, 3, 15, 0},
+      {538, 2, 2, 15, 0}, {538, -2, 2, 15, 0}, {538, 2, 2, 15, 0},
+      {540, 0, 1, 15, 0}
+    };
+  }
+
+  private static int[][] p1Bar26() {
+    return new int[][] {
+      {540, -2, 3, 15, 0}, {538, 2, 2, 15, 0}, {538, -2, 2, 15, 0},
+      {538, 2, 2, 15, 0}, {538, 0, 1, 15, 0}, {536, 2, 3, 12, 0},
+      {538, -2, 2, 12, 0}, {538, 2, 2, 12, 0}, {538, -2, 2, 12, 0},
+      {538, 2, 2, 12, 0}, {538, -2, 2, 12, 0}, {538, 2, 2, 12, 0},
+      {538, -2, 2, 12, 0}, {538, 2, 2, 12, 0}, {538, -2, 2, 12, 0},
+      {538, 2, 2, 9, 0}, {538, -2, 2, 9, 0}, {538, 2, 2, 9, 0},
+      {538, -2, 2, 9, 0}, {536, 4, 2, 9, 0}, {538, -2, 2, 9, 0},
+      {538, 2, 2, 9, 0}, {538, -2, 2, 9, 0}, {538, 2, 2, 9, 0},
+      {538, -2, 2, 9, 0}, {538, 0, 1, 9, 0}, {540, -2, 3, 6, 0},
+      {538, 2, 2, 6, 0}, {538, -2, 2, 6, 0}, {0, 0, 1, 0, 0},
+      {607, -2, 3, 15, 0}, {605, 2, 2, 15, 0}, {605, -2, 2, 15, 0},
+      {605, 2, 2, 15, 0}, {0, 0, 1, 0, 0}, {455, -2, 3, 15, 0},
+      {453, 2, 2, 15, 0}, {453, -2, 2, 15, 0}, {453, 2, 2, 15, 0},
+      {453, 0, 1, 15, 0}
+    };
+  }
+
+  private static int[][] p1Bar27() {
+    return new int[][] {
+      {451, 2, 3, 15, 0}, {453, -2, 2, 15, 0}, {453, 2, 2, 15, 0},
+      {453, -2, 2, 15, 0}, {0, 0, 1, 0, 0}, {510, -2, 3, 15, 0},
+      {508, 2, 2, 15, 0}, {508, -2, 2, 15, 0}, {508, 2, 2, 15, 0},
+      {508, -2, 2, 15, 0}, {508, 2, 2, 15, 0}, {508, -2, 2, 15, 0},
+      {508, 2, 2, 15, 0}, {508, -2, 2, 15, 0}, {0, 0, 1, 0, 0},
+      {540, -2, 3, 15, 0}, {538, 2, 2, 15, 0}, {538, -2, 2, 15, 0},
+      {538, 2, 2, 15, 0}, {538, -2, 2, 15, 0}, {538, 2, 2, 15, 0},
+      {538, -2, 2, 15, 0}, {538, 2, 2, 15, 0}, {538, -2, 2, 15, 0},
+      {0, 0, 1, 0, 0}, {510, -2, 3, 15, 0}, {508, 2, 2, 15, 0},
+      {508, -2, 2, 15, 0}, {508, 2, 2, 15, 0}, {508, -2, 2, 15, 0},
+      {508, 2, 2, 15, 0}, {508, -2, 2, 15, 0}, {508, 2, 2, 15, 0},
+      {508, -2, 2, 15, 0}, {0, 0, 1, 0, 0}, {681, -2, 3, 15, 0},
+      {679, 2, 2, 15, 0}, {679, -2, 2, 15, 0}, {679, 2, 2, 15, 0},
+      {681, 0, 1, 15, 0}
+    };
+  }
+
+  private static int[][] p1Bar28() {
+    return new int[][] {
+      {681, -2, 3, 15, 0}, {679, 2, 2, 15, 0}, {679, -2, 2, 15, 0},
+      {679, 2, 2, 15, 0}, {679, 0, 1, 15, 0}, {677, 2, 3, 12, 0},
+      {679, -2, 2, 12, 0}, {679, 2, 2, 12, 0}, {679, -2, 2, 12, 0},
+      {679, 2, 2, 12, 0}, {679, -2, 2, 12, 0}, {679, 2, 2, 12, 0},
+      {679, -2, 2, 12, 0}, {679, 2, 2, 12, 0}, {679, -2, 2, 12, 0},
+      {679, 2, 2, 9, 0}, {679, -2, 2, 9, 0}, {679, 2, 2, 9, 0},
+      {679, -2, 2, 9, 0}, {0, 0, 1, 0, 0}, {681, -2, 3, 15, 0},
+      {679, 2, 2, 15, 0}, {679, -2, 2, 15, 0}, {679, 2, 2, 15, 0},
+      {0, 0, 1, 0, 0}, {607, -2, 3, 15, 0}, {605, 2, 2, 15, 0},
+      {605, -2, 2, 15, 0}, {605, 2, 2, 15, 0}, {0, 0, 1, 0, 0},
+      {540, -2, 3, 15, 0}, {538, 2, 2, 15, 0}, {538, -2, 2, 15, 0},
+      {538, 2, 2, 15, 0}, {0, 0, 1, 0, 0}, {721, -2, 3, 15, 0},
+      {719, 2, 2, 15, 0}, {719, -2, 2, 15, 0}, {719, 2, 2, 15, 0},
+      {719, 0, 1, 15, 0}
+    };
+  }
+
+  private static int[][] p1Bar29() {
+    return new int[][] {
+      {717, 2, 3, 15, 0}, {719, -2, 2, 15, 0}, {719, 2, 2, 15, 0},
+      {719, -2, 2, 15, 0}, {719, 0, 1, 15, 0}, {721, -2, 3, 12, 0},
+      {719, 2, 2, 12, 0}, {719, -2, 2, 12, 0}, {719, 2, 2, 12, 0},
+      {719, -2, 2, 12, 0}, {719, 2, 2, 12, 0}, {719, -2, 2, 12, 0},
+      {719, 2, 2, 12, 0}, {719, -2, 2, 12, 0}, {719, 2, 2, 12, 0},
+      {719, -2, 2, 9, 0}, {719, 2, 2, 9, 0}, {719, -2, 2, 9, 0},
+      {719, 2, 2, 9, 0}, {719, -2, 2, 9, 0}, {719, 2, 2, 9, 0},
+      {719, -2, 2, 9, 0}, {719, 2, 2, 9, 0}, {719, -2, 2, 9, 0},
+      {719, 2, 2, 9, 0}, {719, 0, 1, 9, 0}, {717, 2, 3, 6, 0},
+      {719, -2, 2, 6, 0}, {719, 2, 2, 6, 0}, {719, -2, 2, 6, 0},
+      {719, 2, 2, 6, 0}, {719, -2, 2, 6, 0}, {719, 2, 2, 6, 0},
+      {719, -2, 2, 6, 0}, {0, 0, 1, 0, 0}, {403, 0, 9, 15, 2}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar30() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {403, 0, 9, 15, 2}, {0, 0, 1, 0, 0}, {269, 0, 9, 15, 2},
+      {0, 0, 1, 0, 0}, {226, 0, 9, 15, 2}, {0, 0, 1, 0, 0}, {240, 0, 20, 15, 2},
+      {240, 0, 9, 12, 2}, {0, 0, 1, 0, 0}, {403, 0, 9, 15, 2}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar31() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {403, 0, 9, 15, 2}, {0, 0, 1, 0, 0}, {269, 0, 9, 15, 2},
+      {0, 0, 1, 0, 0}, {226, 0, 9, 15, 2}, {0, 0, 1, 0, 0}, {240, 0, 9, 15, 2},
+      {0, 0, 11, 0, 0}, {226, 0, 9, 15, 2}, {0, 0, 1, 0, 0},
+      {203, -2, 3, 15, 3}, {201, 2, 2, 15, 3}, {201, -2, 2, 15, 3},
+      {201, 2, 2, 15, 3}, {203, 0, 1, 15, 3}
+    };
+  }
+
+  private static int[][] p1Bar32() {
+    return new int[][] {
+      {203, -2, 3, 15, 3}, {201, 2, 2, 15, 3}, {201, -2, 2, 15, 3},
+      {201, 2, 2, 15, 3}, {201, 0, 1, 15, 3}, {199, 2, 3, 12, 3},
+      {201, -2, 2, 12, 3}, {201, 2, 2, 12, 3}, {201, -2, 2, 12, 3},
+      {201, 2, 2, 12, 3}, {201, -2, 2, 12, 3}, {201, 2, 2, 12, 3},
+      {201, -2, 2, 12, 3}, {201, 2, 2, 12, 3}, {201, -2, 2, 12, 3},
+      {201, 2, 2, 9, 3}, {201, -2, 2, 9, 3}, {201, 2, 2, 9, 3},
+      {201, -2, 2, 9, 3}, {0, 0, 1, 0, 0}, {203, -2, 3, 15, 3},
+      {201, 2, 2, 15, 3}, {201, -2, 2, 15, 3}, {201, 2, 2, 15, 3},
+      {201, -2, 2, 15, 3}, {201, 2, 2, 15, 3}, {201, -2, 2, 15, 3},
+      {201, 2, 2, 15, 3}, {201, -2, 2, 15, 3}, {0, 0, 1, 0, 0},
+      {228, -2, 3, 15, 3}, {226, 2, 2, 15, 3}, {226, -2, 2, 15, 3},
+      {226, 2, 2, 15, 3}, {0, 0, 1, 0, 0}, {203, -2, 3, 15, 3},
+      {201, 2, 2, 15, 3}, {201, -2, 2, 15, 3}, {201, 2, 2, 15, 3},
+      {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar33() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {171, -2, 3, 15, 3}, {169, 2, 2, 15, 3},
+      {169, -2, 2, 15, 3}, {169, 2, 2, 15, 3}, {169, -2, 2, 15, 3},
+      {169, 2, 2, 15, 3}, {169, -2, 2, 15, 3}, {169, 2, 2, 15, 3},
+      {169, -2, 2, 15, 3}, {169, 0, 1, 15, 3}, {171, -2, 3, 12, 3},
+      {169, 2, 2, 12, 3}, {169, -2, 2, 12, 3}, {169, 2, 2, 12, 3},
+      {0, 0, 1, 0, 0}, {136, -2, 3, 15, 3}, {134, 2, 2, 15, 3},
+      {134, -2, 2, 15, 3}, {134, 2, 2, 15, 3}, {0, 0, 1, 0, 0},
+      {153, -2, 3, 15, 3}, {151, 2, 2, 15, 3}, {151, -2, 2, 15, 3},
+      {151, 2, 2, 15, 3}, {0, 0, 1, 0, 0}, {171, -2, 3, 15, 3},
+      {169, 2, 2, 15, 3}, {169, -2, 2, 15, 3}, {169, 2, 2, 15, 3},
+      {0, 0, 1, 0, 0}, {181, -2, 3, 15, 3}, {179, 2, 2, 15, 3},
+      {179, -2, 2, 15, 3}, {179, 2, 2, 15, 3}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar34() {
+    return new int[][] {
+      {203, -2, 3, 15, 3}, {201, 2, 2, 15, 3}, {201, -2, 2, 15, 3},
+      {201, 2, 2, 15, 3}, {201, -2, 2, 15, 3}, {201, 2, 2, 15, 3},
+      {201, -2, 2, 15, 3}, {201, 2, 2, 15, 3}, {201, -2, 2, 15, 3},
+      {201, 0, 1, 15, 3}, {203, -2, 3, 12, 3}, {201, 2, 2, 12, 3},
+      {201, -2, 2, 12, 3}, {201, 2, 2, 12, 3}, {201, -2, 2, 12, 3},
+      {201, 2, 2, 12, 3}, {201, -2, 2, 12, 3}, {201, 2, 2, 12, 3},
+      {201, -2, 2, 12, 3}, {0, 0, 1, 0, 0}, {203, -2, 3, 15, 3},
+      {201, 2, 2, 15, 3}, {201, -2, 2, 15, 3}, {201, 2, 2, 15, 3},
+      {201, -2, 2, 15, 3}, {201, 2, 2, 15, 3}, {201, -2, 2, 15, 3},
+      {201, 2, 2, 15, 3}, {201, -2, 2, 15, 3}, {0, 0, 1, 0, 0},
+      {228, -2, 3, 15, 3}, {226, 2, 2, 15, 3}, {226, -2, 2, 15, 3},
+      {226, 2, 2, 15, 3}, {0, 0, 1, 0, 0}, {203, -2, 3, 15, 3},
+      {201, 2, 2, 15, 3}, {201, -2, 2, 15, 3}, {201, 2, 2, 15, 3},
+      {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar35() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {171, -2, 3, 15, 3}, {169, 2, 2, 15, 3},
+      {169, -2, 2, 15, 3}, {169, 2, 2, 15, 3}, {169, -2, 2, 15, 3},
+      {169, 2, 2, 15, 3}, {169, -2, 2, 15, 3}, {169, 2, 2, 15, 3},
+      {169, -2, 2, 15, 3}, {169, 0, 1, 15, 3}, {171, -2, 3, 12, 3},
+      {169, 2, 2, 12, 3}, {169, -2, 2, 12, 3}, {169, 2, 2, 12, 3},
+      {0, 0, 1, 0, 0}, {171, -2, 3, 15, 3}, {169, 2, 2, 15, 3},
+      {169, -2, 2, 15, 3}, {169, 2, 2, 15, 3}, {0, 0, 1, 0, 0},
+      {153, -2, 3, 15, 3}, {151, 2, 2, 15, 3}, {151, -2, 2, 15, 3},
+      {151, 2, 2, 15, 3}, {0, 0, 1, 0, 0}, {171, -2, 3, 15, 3},
+      {169, 2, 2, 15, 3}, {169, -2, 2, 15, 3}, {169, 2, 2, 15, 3},
+      {169, -2, 2, 15, 3}, {169, 2, 2, 15, 3}, {169, -2, 2, 15, 3},
+      {169, 2, 2, 15, 3}, {169, -2, 2, 15, 3}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar36() {
+    return new int[][] {
+      {181, -2, 3, 15, 3}, {179, 2, 2, 15, 3}, {179, -2, 2, 15, 3},
+      {179, 2, 2, 15, 3}, {179, -2, 2, 15, 3}, {179, 2, 2, 15, 3},
+      {179, -2, 2, 15, 3}, {179, 2, 2, 15, 3}, {179, -2, 2, 15, 3},
+      {179, 0, 1, 15, 3}, {181, -2, 3, 12, 3}, {179, 2, 2, 12, 3},
+      {179, -2, 2, 12, 3}, {179, 2, 2, 12, 3}, {179, -2, 2, 12, 3},
+      {179, 2, 2, 12, 3}, {179, -2, 2, 12, 3}, {179, 2, 2, 12, 3},
+      {179, -2, 2, 12, 3}, {0, 0, 1, 0, 0}, {181, -2, 3, 15, 3},
+      {179, 2, 2, 15, 3}, {179, -2, 2, 15, 3}, {179, 2, 2, 15, 3},
+      {0, 0, 1, 0, 0}, {203, -2, 3, 15, 3}, {201, 2, 2, 15, 3},
+      {201, -2, 2, 15, 3}, {201, 2, 2, 15, 3}, {0, 0, 1, 0, 0},
+      {228, -2, 3, 15, 3}, {226, 2, 2, 15, 3}, {226, -2, 2, 15, 3},
+      {226, 2, 2, 15, 3}, {0, 0, 1, 0, 0}, {136, -2, 3, 15, 3},
+      {134, 2, 2, 15, 3}, {134, -2, 2, 15, 3}, {134, 2, 2, 15, 3},
+      {134, 0, 1, 15, 3}
+    };
+  }
+
+  private static int[][] p1Bar37() {
+    return new int[][] {
+      {132, 2, 3, 15, 3}, {134, -2, 2, 15, 3}, {134, 2, 2, 15, 3},
+      {134, -2, 2, 15, 3}, {134, 0, 1, 15, 3}, {136, -2, 3, 12, 3},
+      {134, 2, 2, 12, 3}, {134, -2, 2, 12, 3}, {134, 2, 2, 12, 3},
+      {0, 0, 1, 0, 0}, {153, -2, 3, 15, 3}, {151, 2, 2, 15, 3},
+      {151, -2, 2, 15, 3}, {151, 2, 2, 15, 3}, {151, -2, 2, 15, 3},
+      {151, 2, 2, 15, 3}, {151, -2, 2, 15, 3}, {151, 2, 2, 15, 3},
+      {151, -2, 2, 15, 3}, {0, 0, 1, 0, 0}, {171, -2, 3, 15, 3},
+      {169, 2, 2, 15, 3}, {169, -2, 2, 15, 3}, {169, 2, 2, 15, 3},
+      {169, -2, 2, 15, 3}, {169, 2, 2, 15, 3}, {169, -2, 2, 15, 3},
+      {169, 2, 2, 15, 3}, {169, -2, 2, 15, 3}, {0, 0, 1, 0, 0},
+      {181, -2, 3, 15, 3}, {179, 2, 2, 15, 3}, {179, -2, 2, 15, 3},
+      {179, 2, 2, 15, 3}, {179, -2, 2, 15, 3}, {179, 2, 2, 15, 3},
+      {179, -2, 2, 15, 3}, {179, 2, 2, 15, 3}, {179, -2, 2, 15, 3},
+      {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar38() {
+    return new int[][] {
+      {181, -2, 3, 15, 3}, {179, 2, 2, 15, 3}, {179, -2, 2, 15, 3},
+      {179, 2, 2, 15, 3}, {0, 0, 1, 0, 0}, {171, -2, 3, 15, 3},
+      {169, 2, 2, 15, 3}, {169, -2, 2, 15, 3}, {169, 2, 2, 15, 3},
+      {0, 0, 1, 0, 0}, {181, -2, 3, 15, 3}, {179, 2, 2, 15, 3},
+      {179, -2, 2, 15, 3}, {179, 2, 2, 15, 3}, {0, 0, 1, 0, 0},
+      {203, -2, 3, 15, 3}, {201, 2, 2, 15, 3}, {201, -2, 2, 15, 3},
+      {201, 2, 2, 15, 3}, {201, -2, 2, 15, 3}, {201, 2, 2, 15, 3},
+      {201, -2, 2, 15, 3}, {201, 2, 2, 15, 3}, {201, -2, 2, 15, 3},
+      {201, 0, 1, 15, 3}, {203, -2, 3, 12, 3}, {201, 2, 2, 12, 3},
+      {201, -2, 2, 12, 3}, {201, 2, 2, 12, 3}, {201, -2, 2, 12, 3},
+      {201, 2, 2, 12, 3}, {201, -2, 2, 12, 3}, {201, 2, 2, 12, 3},
+      {201, -2, 2, 12, 3}, {0, 0, 1, 0, 0}, {405, -2, 3, 15, 3},
+      {403, 2, 2, 15, 3}, {403, -2, 2, 15, 3}, {403, 2, 2, 15, 3},
+      {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar39() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {405, -2, 3, 15, 3}, {403, 2, 2, 15, 3},
+      {403, -2, 2, 15, 3}, {403, 2, 2, 15, 3}, {0, 0, 1, 0, 0},
+      {271, -2, 3, 15, 3}, {269, 2, 2, 15, 3}, {269, -2, 2, 15, 3},
+      {269, 2, 2, 15, 3}, {0, 0, 1, 0, 0}, {228, -2, 3, 15, 3},
+      {226, 2, 2, 15, 3}, {226, -2, 2, 15, 3}, {226, 2, 2, 15, 3},
+      {0, 0, 1, 0, 0}, {242, -2, 3, 15, 3}, {240, 2, 2, 15, 3},
+      {240, -2, 2, 15, 3}, {240, 2, 2, 15, 3}, {0, 0, 11, 0, 0},
+      {228, -2, 3, 15, 3}, {226, 2, 2, 15, 3}, {226, -2, 2, 15, 3},
+      {226, 2, 2, 15, 3}, {0, 0, 1, 0, 0}, {201, 0, 10, 15, 2}
+    };
+  }
+
+  private static int[][] p1Bar40() {
+    return new int[][] {
+      {201, 0, 10, 15, 2}, {201, 0, 21, 12, 2}, {201, 0, 21, 9, 2},
+      {201, 0, 7, 6, 2}, {0, 0, 1, 0, 0}, {226, 0, 9, 15, 2}, {0, 0, 1, 0, 0},
+      {169, 0, 10, 15, 2}
+    };
+  }
+
+  private static int[][] p1Bar41() {
+    return new int[][] {
+      {169, 0, 9, 15, 2}, {0, 0, 1, 0, 0}, {201, 0, 19, 15, 2}, {0, 0, 1, 0, 0},
+      {226, 0, 19, 15, 2}, {0, 0, 1, 0, 0}, {201, 0, 19, 15, 2},
+      {0, 0, 11, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar42() {
+    return new int[][] {
+      {226, 0, 20, 15, 2}, {226, 0, 19, 12, 2}, {0, 0, 1, 0, 0},
+      {226, 0, 9, 15, 2}, {0, 0, 1, 0, 0}, {201, 0, 20, 15, 2},
+      {201, 0, 9, 12, 2}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar43() {
+    return new int[][] {
+      {269, 0, 9, 15, 2}, {0, 0, 1, 0, 0}, {254, 0, 9, 15, 2}, {0, 0, 1, 0, 0},
+      {269, 0, 9, 15, 2}, {0, 0, 1, 0, 0}, {339, 0, 9, 15, 2}, {0, 0, 11, 0, 0},
+      {339, 0, 9, 15, 2}, {0, 0, 1, 0, 0}, {269, 0, 9, 15, 2}, {0, 0, 1, 0, 0},
+      {226, 0, 9, 15, 2}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar44() {
+    return new int[][] {
+      {201, 0, 20, 15, 2}, {201, 0, 21, 12, 2}, {201, 0, 18, 9, 2},
+      {0, 0, 1, 0, 0}, {226, 0, 9, 15, 2}, {0, 0, 1, 0, 0}, {169, 0, 10, 15, 2}
+    };
+  }
+
+  private static int[][] p1Bar45() {
+    return new int[][] {
+      {169, 0, 9, 15, 2}, {0, 0, 1, 0, 0}, {201, 0, 19, 15, 2}, {0, 0, 1, 0, 0},
+      {226, 0, 19, 15, 2}, {0, 0, 1, 0, 0}, {201, 0, 19, 15, 2},
+      {0, 0, 1, 0, 0}, {226, 0, 10, 15, 2}
+    };
+  }
+
+  private static int[][] p1Bar46() {
+    return new int[][] {
+      {226, 0, 10, 15, 2}, {226, 0, 21, 12, 2}, {226, 0, 8, 9, 2},
+      {0, 0, 1, 0, 0}, {226, 0, 9, 15, 2}, {0, 0, 1, 0, 0}, {269, 0, 9, 15, 2},
+      {0, 0, 1, 0, 0}, {226, 0, 9, 15, 2}, {0, 0, 1, 0, 0}, {213, 0, 9, 15, 2},
+      {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar47() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {213, 0, 9, 15, 2}, {0, 0, 1, 0, 0}, {213, 0, 9, 15, 2},
+      {0, 0, 1, 0, 0}, {179, 0, 9, 15, 2}, {0, 0, 1, 0, 0}, {134, 0, 20, 15, 2},
+      {134, 0, 9, 12, 2}, {0, 0, 1, 0, 0}, {339, 0, 9, 15, 1}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar48() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {339, 0, 9, 15, 1}, {0, 0, 1, 0, 0}, {339, 0, 9, 15, 1},
+      {0, 0, 1, 0, 0}, {359, 0, 9, 15, 1}, {0, 0, 1, 0, 0}, {339, 0, 19, 15, 1},
+      {0, 0, 1, 0, 0}, {201, 0, 9, 15, 1}, {0, 0, 1, 0, 0}, {226, 0, 10, 15, 1}
+    };
+  }
+
+  private static int[][] p1Bar49() {
+    return new int[][] {
+      {226, 0, 9, 15, 1}, {0, 0, 1, 0, 0}, {254, 0, 19, 15, 1}, {0, 0, 1, 0, 0},
+      {269, 0, 19, 15, 1}, {0, 0, 1, 0, 0}, {302, 0, 19, 15, 1},
+      {0, 0, 1, 0, 0}, {302, 0, 9, 15, 1}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar50() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {269, 0, 9, 15, 1}, {0, 0, 1, 0, 0}, {269, 0, 9, 15, 1},
+      {0, 0, 11, 0, 0}, {269, 0, 9, 15, 1}, {0, 0, 21, 0, 0},
+      {302, 0, 9, 15, 1}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar51() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {269, 0, 9, 15, 1}, {0, 0, 1, 0, 0}, {269, 0, 9, 15, 1},
+      {0, 0, 11, 0, 0}, {269, 0, 9, 15, 1}, {0, 0, 11, 0, 0},
+      {302, 0, 9, 15, 1}, {0, 0, 1, 0, 0}, {339, 0, 9, 15, 1}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar53() {
+    return new int[][] {
+      {226, 0, 9, 15, 1}, {0, 0, 1, 0, 0}, {254, 0, 19, 15, 1}, {0, 0, 1, 0, 0},
+      {269, 0, 19, 15, 1}, {0, 0, 1, 0, 0}, {302, 0, 19, 15, 1},
+      {0, 0, 11, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar54() {
+    return new int[][] {
+      {359, 0, 9, 15, 1}, {0, 0, 1, 0, 0}, {339, 0, 9, 15, 1}, {0, 0, 1, 0, 0},
+      {359, 0, 9, 15, 1}, {0, 0, 1, 0, 0}, {403, 0, 20, 15, 1},
+      {403, 0, 21, 12, 1}, {403, 0, 8, 9, 1}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar55() {
+    return new int[][] {
+      {0, 0, 80, 0, 0}
+    };
+  }
+
+  /* === HARMONY (pulse 2) === */
+
+  @Override
+  public Track getHarmony() {
+    Track t = new Track();
+    // bar 0
+    for (int i = 0; i < 2; i++) {
+      t.addRegs(PULSE_STEP, p2Bar00());
+      t.addRegs(PULSE_STEP, p2Bar01());
+      t.addRegs(PULSE_STEP, p2Bar02());
+      t.addRegs(PULSE_STEP, p2Bar03());
+      t.addRegs(PULSE_STEP, p2Bar04());
+      t.addRegs(PULSE_STEP, p2Bar05());
+      t.addRegs(PULSE_STEP, p2Bar06());
+      t.addRegs(PULSE_STEP, p2Bar07());
     }
+    // bar 16
+    t.addRegs(PULSE_STEP, p2Bar16());
+    t.addRegs(PULSE_STEP, p2Bar17());
+    t.addRegs(PULSE_STEP, p2Bar18());
+    t.addRegs(PULSE_STEP, p2Bar19());
+    t.addRegs(PULSE_STEP, p2Bar20());
+    t.addRegs(PULSE_STEP, p2Bar17());
+    t.addRegs(PULSE_STEP, p2Bar22());
+    t.addRegs(PULSE_STEP, p2Bar23());
+    t.addRegs(PULSE_STEP, p2Bar24());
+    t.addRegs(PULSE_STEP, p2Bar25());
+    t.addRegs(PULSE_STEP, p2Bar26());
+    t.addRegs(PULSE_STEP, p2Bar27());
+    t.addRegs(PULSE_STEP, p2Bar28());
+    t.addRegs(PULSE_STEP, p2Bar29());
+    t.addRegs(PULSE_STEP, p2Bar30());
+    t.addRegs(PULSE_STEP, p2Bar31());
+    t.addRegs(PULSE_STEP, p2Bar32());
+    t.addRegs(PULSE_STEP, p2Bar25());
+    t.addRegs(PULSE_STEP, p2Bar26());
+    t.addRegs(PULSE_STEP, p2Bar27());
+    t.addRegs(PULSE_STEP, p2Bar28());
+    t.addRegs(PULSE_STEP, p2Bar37());
+    t.addRegs(PULSE_STEP, p2Bar38());
+    t.addRegs(PULSE_STEP, p2Bar31());
+    t.addRegs(PULSE_STEP, p2Bar40());
+    t.addRegs(PULSE_STEP, p2Bar41());
+    t.addRegs(PULSE_STEP, p2Bar42());
+    t.addRegs(PULSE_STEP, p2Bar43());
+    t.addRegs(PULSE_STEP, p2Bar44());
+    t.addRegs(PULSE_STEP, p2Bar41());
+    t.addRegs(PULSE_STEP, p2Bar46());
+    t.addRegs(PULSE_STEP, p2Bar47());
+    t.addRegs(PULSE_STEP, p2Bar48());
+    t.addRegs(PULSE_STEP, p2Bar49());
+    t.addRegs(PULSE_STEP, p2Bar50());
+    t.addRegs(PULSE_STEP, p2Bar51());
+    t.addRegs(PULSE_STEP, p2Bar48());
+    t.addRegs(PULSE_STEP, p2Bar53());
+    t.addRegs(PULSE_STEP, p2Bar54());
+    t.addRegs(PULSE_STEP, p2Bar55());
+    return t;
+  }
+
+  private static int[][] p2Bar00() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {403, 0, 3, 10, 1}, {403, 0, 1, 9, 1}, {0, 0, 1, 0, 0},
+      {403, 0, 3, 10, 1}, {403, 0, 1, 9, 1}, {0, 0, 1, 0, 0},
+      {403, 0, 3, 10, 1}, {403, 0, 4, 9, 1}, {403, 0, 2, 8, 1}, {0, 0, 1, 0, 0},
+      {403, 0, 3, 10, 1}, {403, 0, 1, 9, 1}, {0, 0, 1, 0, 0},
+      {403, 0, 3, 10, 1}, {403, 0, 1, 9, 1}, {0, 0, 1, 0, 0},
+      {403, 0, 3, 10, 1}, {403, 0, 4, 9, 1}, {403, 0, 2, 8, 1}, {0, 0, 1, 0, 0},
+      {538, 0, 3, 10, 1}, {538, 0, 4, 9, 1}, {538, 0, 2, 8, 1},
+      {0, 0, 11, 0, 0}, {538, 0, 3, 10, 1}, {538, 0, 1, 9, 1}, {0, 0, 1, 0, 0},
+      {538, 0, 3, 10, 1}, {538, 0, 1, 9, 1}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar01() {
+    return new int[][] {
+      {403, 0, 3, 10, 1}, {403, 0, 4, 9, 1}, {403, 0, 2, 8, 1}, {0, 0, 1, 0, 0},
+      {403, 0, 3, 10, 1}, {403, 0, 1, 9, 1}, {0, 0, 1, 0, 0},
+      {403, 0, 3, 10, 1}, {403, 0, 1, 9, 1}, {0, 0, 1, 0, 0},
+      {403, 0, 3, 10, 1}, {403, 0, 4, 9, 1}, {403, 0, 2, 8, 1}, {0, 0, 1, 0, 0},
+      {538, 0, 3, 10, 1}, {538, 0, 4, 9, 1}, {538, 0, 2, 8, 1},
+      {0, 0, 11, 0, 0}, {339, 0, 3, 10, 1}, {339, 0, 4, 9, 1},
+      {339, 0, 2, 8, 1}, {0, 0, 1, 0, 0}, {359, 0, 3, 10, 1}, {359, 0, 4, 9, 1},
+      {359, 0, 2, 8, 1}, {0, 0, 1, 0, 0}, {339, 0, 3, 10, 1}, {339, 0, 4, 9, 1},
+      {339, 0, 2, 8, 1}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar02() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {403, 0, 3, 10, 1}, {403, 0, 1, 9, 1}, {0, 0, 1, 0, 0},
+      {403, 0, 3, 10, 1}, {403, 0, 1, 9, 1}, {0, 0, 1, 0, 0},
+      {403, 0, 3, 10, 1}, {403, 0, 4, 9, 1}, {403, 0, 2, 8, 1}, {0, 0, 1, 0, 0},
+      {403, 0, 3, 10, 1}, {403, 0, 1, 9, 1}, {0, 0, 1, 0, 0},
+      {403, 0, 3, 10, 1}, {403, 0, 1, 9, 1}, {0, 0, 1, 0, 0},
+      {403, 0, 3, 10, 1}, {403, 0, 4, 9, 1}, {403, 0, 2, 8, 1}, {0, 0, 1, 0, 0},
+      {538, 0, 3, 10, 1}, {538, 0, 4, 9, 1}, {538, 0, 2, 8, 1},
+      {0, 0, 11, 0, 0}, {339, 0, 3, 10, 1}, {339, 0, 4, 9, 1},
+      {339, 0, 2, 8, 1}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar03() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {359, 0, 3, 10, 1}, {359, 0, 4, 9, 1},
+      {359, 0, 2, 8, 1}, {0, 0, 11, 0, 0}, {403, 0, 3, 10, 1},
+      {403, 0, 4, 9, 1}, {403, 0, 2, 8, 1}, {0, 0, 11, 0, 0},
+      {359, 0, 3, 10, 1}, {359, 0, 4, 9, 1}, {359, 0, 2, 8, 1}, {0, 0, 21, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar04() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {359, 0, 3, 10, 1}, {359, 0, 1, 9, 1}, {0, 0, 1, 0, 0},
+      {359, 0, 3, 10, 1}, {359, 0, 1, 9, 1}, {0, 0, 1, 0, 0},
+      {359, 0, 3, 10, 1}, {359, 0, 4, 9, 1}, {359, 0, 2, 8, 1}, {0, 0, 1, 0, 0},
+      {359, 0, 3, 10, 1}, {359, 0, 1, 9, 1}, {0, 0, 1, 0, 0},
+      {359, 0, 3, 10, 1}, {359, 0, 1, 9, 1}, {0, 0, 1, 0, 0},
+      {359, 0, 3, 10, 1}, {359, 0, 4, 9, 1}, {359, 0, 2, 8, 1}, {0, 0, 1, 0, 0},
+      {453, 0, 3, 10, 1}, {453, 0, 4, 9, 1}, {453, 0, 2, 8, 1},
+      {0, 0, 11, 0, 0}, {339, 0, 3, 10, 1}, {339, 0, 4, 9, 1},
+      {339, 0, 2, 8, 1}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar05() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {359, 0, 3, 10, 1}, {359, 0, 4, 9, 1},
+      {359, 0, 2, 8, 1}, {0, 0, 11, 0, 0}, {403, 0, 3, 10, 1},
+      {403, 0, 4, 9, 1}, {403, 0, 2, 8, 1}, {0, 0, 11, 0, 0},
+      {453, 0, 3, 10, 1}, {453, 0, 4, 9, 1}, {453, 0, 2, 8, 1}, {0, 0, 21, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar06() {
+    return new int[][] {
+      {403, 0, 3, 10, 1}, {403, 0, 4, 9, 1}, {403, 0, 2, 8, 1},
+      {0, 0, 11, 0, 0}, {403, 0, 3, 10, 1}, {403, 0, 4, 9, 1},
+      {403, 0, 2, 8, 1}, {0, 0, 1, 0, 0}, {269, 0, 3, 10, 1}, {269, 0, 4, 9, 1},
+      {269, 0, 2, 8, 1}, {0, 0, 1, 0, 0}, {226, 0, 3, 10, 1}, {226, 0, 4, 9, 1},
+      {226, 0, 2, 8, 1}, {0, 0, 1, 0, 0}, {240, 0, 3, 10, 1}, {240, 0, 4, 9, 1},
+      {240, 0, 4, 8, 1}, {240, 0, 4, 7, 1}, {240, 0, 4, 6, 1},
+      {240, 0, 4, 5, 1}, {240, 0, 4, 4, 1}, {240, 0, 2, 3, 1}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar07() {
+    return new int[][] {
+      {403, 0, 3, 10, 1}, {403, 0, 4, 9, 1}, {403, 0, 2, 8, 1},
+      {0, 0, 11, 0, 0}, {403, 0, 3, 10, 1}, {403, 0, 4, 9, 1},
+      {403, 0, 2, 8, 1}, {0, 0, 1, 0, 0}, {269, 0, 3, 10, 1}, {269, 0, 4, 9, 1},
+      {269, 0, 2, 8, 1}, {0, 0, 1, 0, 0}, {226, 0, 3, 10, 1}, {226, 0, 4, 9, 1},
+      {226, 0, 2, 8, 1}, {0, 0, 1, 0, 0}, {240, 0, 3, 10, 1}, {240, 0, 4, 9, 1},
+      {240, 0, 2, 8, 1}, {0, 0, 1, 0, 0}, {226, 0, 3, 10, 1}, {226, 0, 4, 9, 1},
+      {226, 0, 2, 8, 1}, {0, 0, 1, 0, 0}, {201, 0, 3, 10, 1}, {201, 0, 4, 9, 1},
+      {201, 0, 2, 8, 1}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar16() {
+    return new int[][] {
+      {0, 0, 5, 0, 0}, {201, 0, 17, 10, 2}, {201, 0, 18, 9, 2},
+      {201, 0, 18, 8, 2}, {201, 0, 16, 7, 2}, {0, 0, 1, 0, 0},
+      {226, 0, 5, 10, 2}
+    };
+  }
+
+  private static int[][] p2Bar17() {
+    return new int[][] {
+      {226, 0, 4, 10, 2}, {0, 0, 1, 0, 0}, {169, 0, 17, 10, 2},
+      {169, 0, 2, 9, 2}, {0, 0, 1, 0, 0}, {201, 0, 17, 10, 2},
+      {201, 0, 2, 9, 2}, {0, 0, 1, 0, 0}, {226, 0, 17, 10, 2},
+      {226, 0, 2, 9, 2}, {0, 0, 1, 0, 0}, {201, 0, 15, 10, 2}
+    };
+  }
+
+  private static int[][] p2Bar18() {
+    return new int[][] {
+      {201, 0, 2, 10, 2}, {201, 0, 2, 9, 2}, {0, 0, 11, 0, 0},
+      {226, 0, 17, 10, 2}, {226, 0, 18, 9, 2}, {226, 0, 4, 8, 2},
+      {0, 0, 1, 0, 0}, {226, 0, 9, 10, 2}, {0, 0, 1, 0, 0}, {201, 0, 15, 10, 2}
+    };
+  }
+
+  private static int[][] p2Bar19() {
+    return new int[][] {
+      {201, 0, 2, 10, 2}, {201, 0, 12, 9, 2}, {0, 0, 1, 0, 0},
+      {269, 0, 9, 10, 2}, {0, 0, 1, 0, 0}, {254, 0, 9, 10, 2}, {0, 0, 1, 0, 0},
+      {269, 0, 9, 10, 2}, {0, 0, 1, 0, 0}, {339, 0, 9, 10, 2}, {0, 0, 11, 0, 0},
+      {339, 0, 9, 10, 2}, {0, 0, 1, 0, 0}, {269, 0, 5, 10, 2}
+    };
+  }
+
+  private static int[][] p2Bar20() {
+    return new int[][] {
+      {269, 0, 4, 10, 2}, {0, 0, 1, 0, 0}, {226, 0, 9, 10, 2}, {0, 0, 1, 0, 0},
+      {201, 0, 17, 10, 2}, {201, 0, 18, 9, 2}, {201, 0, 18, 8, 2},
+      {201, 0, 6, 7, 2}, {0, 0, 1, 0, 0}, {226, 0, 5, 10, 2}
+    };
+  }
+
+  private static int[][] p2Bar22() {
+    return new int[][] {
+      {201, 0, 2, 10, 2}, {201, 0, 2, 9, 2}, {0, 0, 1, 0, 0},
+      {226, 0, 17, 10, 2}, {226, 0, 18, 9, 2}, {226, 0, 14, 8, 2},
+      {0, 0, 1, 0, 0}, {226, 0, 9, 10, 2}, {0, 0, 1, 0, 0}, {269, 0, 9, 10, 2},
+      {0, 0, 1, 0, 0}, {226, 0, 5, 10, 2}
+    };
+  }
+
+  private static int[][] p2Bar23() {
+    return new int[][] {
+      {226, 0, 4, 10, 2}, {0, 0, 1, 0, 0}, {213, 0, 9, 10, 2}, {0, 0, 11, 0, 0},
+      {213, 0, 9, 10, 2}, {0, 0, 1, 0, 0}, {213, 0, 9, 10, 2}, {0, 0, 1, 0, 0},
+      {179, 0, 9, 10, 2}, {0, 0, 1, 0, 0}, {134, 0, 17, 10, 2},
+      {134, 0, 8, 9, 2}
+    };
+  }
+
+  private static int[][] p2Bar24() {
+    return new int[][] {
+      {134, 0, 9, 9, 0}, {0, 0, 1, 0, 0}, {339, 0, 4, 10, 0}, {0, 0, 1, 0, 0},
+      {339, 0, 4, 10, 0}, {0, 0, 1, 0, 0}, {339, 0, 9, 10, 0}, {0, 0, 1, 0, 0},
+      {339, 0, 4, 10, 0}, {0, 0, 1, 0, 0}, {339, 0, 4, 10, 0}, {0, 0, 1, 0, 0},
+      {339, 0, 9, 10, 0}, {0, 0, 1, 0, 0}, {403, 0, 9, 10, 0}, {0, 0, 11, 0, 0},
+      {403, 0, 4, 10, 0}, {0, 0, 1, 0, 0}, {403, 0, 4, 10, 0}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar25() {
+    return new int[][] {
+      {339, 0, 9, 10, 0}, {0, 0, 1, 0, 0}, {339, 0, 4, 10, 0}, {0, 0, 1, 0, 0},
+      {339, 0, 4, 10, 0}, {0, 0, 1, 0, 0}, {339, 0, 9, 10, 0}, {0, 0, 1, 0, 0},
+      {403, 0, 9, 10, 0}, {0, 0, 11, 0, 0}, {269, 0, 9, 10, 0}, {0, 0, 1, 0, 0},
+      {302, 0, 9, 10, 0}, {0, 0, 1, 0, 0}, {269, 0, 9, 10, 0}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar26() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {339, 0, 4, 10, 0}, {0, 0, 1, 0, 0}, {339, 0, 4, 10, 0},
+      {0, 0, 1, 0, 0}, {339, 0, 9, 10, 0}, {0, 0, 1, 0, 0}, {339, 0, 4, 10, 0},
+      {0, 0, 1, 0, 0}, {339, 0, 4, 10, 0}, {0, 0, 1, 0, 0}, {339, 0, 9, 10, 0},
+      {0, 0, 1, 0, 0}, {403, 0, 9, 10, 0}, {0, 0, 11, 0, 0}, {269, 0, 9, 10, 0},
+      {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar27() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {302, 0, 9, 10, 0}, {0, 0, 11, 0, 0},
+      {339, 0, 9, 10, 0}, {0, 0, 11, 0, 0}, {302, 0, 9, 10, 0}, {0, 0, 21, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar28() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {302, 0, 4, 10, 0}, {0, 0, 1, 0, 0}, {302, 0, 4, 10, 0},
+      {0, 0, 1, 0, 0}, {302, 0, 9, 10, 0}, {0, 0, 1, 0, 0}, {302, 0, 4, 10, 0},
+      {0, 0, 1, 0, 0}, {302, 0, 4, 10, 0}, {0, 0, 1, 0, 0}, {302, 0, 9, 10, 0},
+      {0, 0, 1, 0, 0}, {359, 0, 9, 10, 0}, {0, 0, 11, 0, 0}, {269, 0, 9, 10, 0},
+      {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar29() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {302, 0, 9, 10, 0}, {0, 0, 11, 0, 0},
+      {339, 0, 9, 10, 0}, {0, 0, 11, 0, 0}, {359, 0, 9, 10, 0}, {0, 0, 21, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar30() {
+    return new int[][] {
+      {403, 0, 9, 10, 2}, {0, 0, 11, 0, 0}, {403, 0, 9, 10, 2}, {0, 0, 1, 0, 0},
+      {269, 0, 9, 10, 2}, {0, 0, 1, 0, 0}, {226, 0, 9, 10, 2}, {0, 0, 1, 0, 0},
+      {240, 0, 17, 10, 2}, {240, 0, 12, 9, 2}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar31() {
+    return new int[][] {
+      {403, 0, 9, 10, 2}, {0, 0, 11, 0, 0}, {403, 0, 9, 10, 2}, {0, 0, 1, 0, 0},
+      {269, 0, 9, 10, 2}, {0, 0, 1, 0, 0}, {226, 0, 9, 10, 2}, {0, 0, 1, 0, 0},
+      {240, 0, 9, 10, 2}, {0, 0, 1, 0, 0}, {151, 0, 9, 10, 2}, {0, 0, 1, 0, 0},
+      {134, 0, 9, 10, 2}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar32() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {339, 0, 4, 10, 0}, {0, 0, 1, 0, 0}, {339, 0, 4, 10, 0},
+      {0, 0, 1, 0, 0}, {339, 0, 9, 10, 0}, {0, 0, 1, 0, 0}, {339, 0, 4, 10, 0},
+      {0, 0, 1, 0, 0}, {339, 0, 4, 10, 0}, {0, 0, 1, 0, 0}, {339, 0, 9, 10, 0},
+      {0, 0, 1, 0, 0}, {403, 0, 9, 10, 0}, {0, 0, 11, 0, 0}, {403, 0, 4, 10, 0},
+      {0, 0, 1, 0, 0}, {403, 0, 4, 10, 0}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar37() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {302, 0, 9, 10, 0}, {0, 0, 11, 0, 0},
+      {339, 0, 9, 10, 0}, {0, 0, 11, 0, 0}, {359, 0, 9, 10, 0},
+      {0, 0, 11, 0, 0}, {403, 0, 9, 10, 2}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar38() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {403, 0, 9, 10, 2}, {0, 0, 1, 0, 0}, {269, 0, 9, 10, 2},
+      {0, 0, 1, 0, 0}, {226, 0, 9, 10, 2}, {0, 0, 1, 0, 0}, {240, 0, 17, 10, 2},
+      {240, 0, 18, 9, 2}, {240, 0, 4, 8, 2}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar40() {
+    return new int[][] {
+      {0, 0, 5, 0, 0}, {201, 0, 69, 10, 2}, {0, 0, 1, 0, 0}, {226, 0, 5, 10, 2}
+    };
+  }
+
+  private static int[][] p2Bar41() {
+    return new int[][] {
+      {226, 0, 4, 10, 2}, {0, 0, 1, 0, 0}, {169, 0, 9, 10, 2},
+      {169, 0, 10, 9, 2}, {0, 0, 1, 0, 0}, {201, 0, 9, 10, 2},
+      {201, 0, 10, 9, 2}, {0, 0, 1, 0, 0}, {226, 0, 9, 10, 2},
+      {226, 0, 10, 9, 2}, {0, 0, 1, 0, 0}, {201, 0, 9, 10, 2}, {201, 0, 6, 9, 2}
+    };
+  }
+
+  private static int[][] p2Bar42() {
+    return new int[][] {
+      {201, 0, 4, 9, 2}, {0, 0, 11, 0, 0}, {226, 0, 9, 10, 2},
+      {226, 0, 10, 9, 2}, {226, 0, 10, 8, 2}, {226, 0, 10, 7, 2},
+      {0, 0, 1, 0, 0}, {226, 0, 9, 10, 2}, {0, 0, 1, 0, 0}, {201, 0, 9, 10, 2},
+      {201, 0, 6, 9, 2}
+    };
+  }
+
+  private static int[][] p2Bar43() {
+    return new int[][] {
+      {201, 0, 4, 9, 2}, {201, 0, 10, 8, 2}, {0, 0, 1, 0, 0},
+      {269, 0, 9, 10, 2}, {0, 0, 1, 0, 0}, {254, 0, 9, 10, 2}, {0, 0, 1, 0, 0},
+      {269, 0, 9, 10, 2}, {0, 0, 1, 0, 0}, {339, 0, 9, 10, 2}, {0, 0, 11, 0, 0},
+      {339, 0, 9, 10, 2}, {0, 0, 1, 0, 0}, {269, 0, 5, 10, 2}
+    };
+  }
+
+  private static int[][] p2Bar44() {
+    return new int[][] {
+      {269, 0, 4, 10, 2}, {0, 0, 1, 0, 0}, {226, 0, 9, 10, 2}, {0, 0, 1, 0, 0},
+      {201, 0, 9, 10, 2}, {201, 0, 10, 9, 2}, {201, 0, 10, 8, 2},
+      {201, 0, 10, 7, 2}, {201, 0, 10, 6, 2}, {201, 0, 10, 5, 2},
+      {0, 0, 1, 0, 0}, {226, 0, 5, 10, 2}
+    };
+  }
+
+  private static int[][] p2Bar46() {
+    return new int[][] {
+      {201, 0, 4, 9, 2}, {0, 0, 1, 0, 0}, {226, 0, 49, 10, 2}, {0, 0, 1, 0, 0},
+      {226, 0, 9, 10, 2}, {0, 0, 1, 0, 0}, {269, 0, 9, 10, 2}, {0, 0, 1, 0, 0},
+      {226, 0, 5, 10, 2}
+    };
+  }
+
+  private static int[][] p2Bar47() {
+    return new int[][] {
+      {226, 0, 4, 10, 2}, {0, 0, 1, 0, 0}, {213, 0, 9, 10, 2}, {0, 0, 11, 0, 0},
+      {213, 0, 9, 10, 2}, {0, 0, 1, 0, 0}, {213, 0, 9, 10, 2}, {0, 0, 1, 0, 0},
+      {179, 0, 9, 10, 2}, {0, 0, 16, 0, 0}, {405, -2, 3, 10, 1},
+      {403, 2, 2, 10, 1}, {403, -2, 2, 10, 1}, {403, 2, 2, 10, 1},
+      {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar48() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {405, -2, 3, 10, 1}, {403, 2, 2, 10, 1},
+      {403, -2, 2, 10, 1}, {403, 2, 2, 10, 1}, {0, 0, 1, 0, 0},
+      {405, -2, 3, 10, 1}, {403, 2, 2, 10, 1}, {403, -2, 2, 10, 1},
+      {403, 2, 2, 10, 1}, {0, 0, 1, 0, 0}, {455, -2, 3, 10, 1},
+      {453, 2, 2, 10, 1}, {453, -2, 2, 10, 1}, {453, 2, 2, 10, 1},
+      {0, 0, 1, 0, 0}, {405, -2, 3, 10, 1}, {403, 2, 2, 10, 1},
+      {403, -2, 2, 10, 1}, {403, 2, 2, 10, 1}, {403, -2, 2, 9, 1},
+      {403, 2, 2, 9, 1}, {403, -2, 2, 9, 1}, {403, 2, 2, 9, 1},
+      {403, -2, 2, 9, 1}, {0, 0, 1, 0, 0}, {256, -2, 3, 10, 1},
+      {254, 2, 2, 10, 1}, {254, -2, 2, 10, 1}, {254, 2, 2, 10, 1},
+      {0, 0, 1, 0, 0}, {304, -2, 3, 10, 1}, {302, 2, 2, 10, 1},
+      {302, -2, 2, 10, 1}, {302, 2, 2, 10, 1}, {302, 0, 1, 9, 1}
+    };
+  }
+
+  private static int[][] p2Bar49() {
+    return new int[][] {
+      {300, 2, 3, 9, 1}, {302, -2, 2, 9, 1}, {302, 2, 2, 9, 1},
+      {302, -2, 2, 9, 1}, {0, 0, 1, 0, 0}, {304, -2, 3, 10, 1},
+      {302, 2, 2, 10, 1}, {302, -2, 2, 10, 1}, {302, 2, 2, 10, 1},
+      {302, -2, 2, 9, 1}, {302, 2, 2, 9, 1}, {302, -2, 2, 9, 1},
+      {302, 2, 2, 9, 1}, {302, -2, 2, 9, 1}, {0, 0, 1, 0, 0},
+      {341, -2, 3, 10, 1}, {339, 2, 2, 10, 1}, {339, -2, 2, 10, 1},
+      {339, 2, 2, 10, 1}, {339, -2, 2, 9, 1}, {339, 2, 2, 9, 1},
+      {339, -2, 2, 9, 1}, {339, 2, 2, 9, 1}, {339, -2, 2, 9, 1},
+      {0, 0, 1, 0, 0}, {361, -2, 3, 10, 1}, {359, 2, 2, 10, 1},
+      {359, -2, 2, 10, 1}, {359, 2, 2, 10, 1}, {359, -2, 2, 9, 1},
+      {359, 2, 2, 9, 1}, {359, -2, 2, 9, 1}, {359, 2, 2, 9, 1},
+      {359, -2, 2, 9, 1}, {0, 0, 1, 0, 0}, {361, -2, 3, 10, 1},
+      {359, 2, 2, 10, 1}, {359, -2, 2, 10, 1}, {359, 2, 2, 10, 1},
+      {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar50() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {341, -2, 3, 10, 1}, {339, 2, 2, 10, 1},
+      {339, -2, 2, 10, 1}, {339, 2, 2, 10, 1}, {0, 0, 1, 0, 0},
+      {341, -2, 3, 10, 1}, {339, 2, 2, 10, 1}, {339, -2, 2, 10, 1},
+      {339, 2, 2, 10, 1}, {0, 0, 11, 0, 0}, {341, -2, 3, 10, 1},
+      {339, 2, 2, 10, 1}, {339, -2, 2, 10, 1}, {339, 2, 2, 10, 1},
+      {0, 0, 21, 0, 0}, {361, -2, 3, 10, 1}, {359, 2, 2, 10, 1},
+      {359, -2, 2, 10, 1}, {359, 2, 2, 10, 1}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar51() {
+    return new int[][] {
+      {0, 0, 10, 0, 0}, {341, -2, 3, 10, 1}, {339, 2, 2, 10, 1},
+      {339, -2, 2, 10, 1}, {339, 2, 2, 10, 1}, {0, 0, 1, 0, 0},
+      {341, -2, 3, 10, 1}, {339, 2, 2, 10, 1}, {339, -2, 2, 10, 1},
+      {339, 2, 2, 10, 1}, {0, 0, 11, 0, 0}, {341, -2, 3, 10, 1},
+      {339, 2, 2, 10, 1}, {339, -2, 2, 10, 1}, {339, 2, 2, 10, 1},
+      {0, 0, 11, 0, 0}, {361, -2, 3, 10, 1}, {359, 2, 2, 10, 1},
+      {359, -2, 2, 10, 1}, {359, 2, 2, 10, 1}, {0, 0, 1, 0, 0},
+      {405, -2, 3, 10, 1}, {403, 2, 2, 10, 1}, {403, -2, 2, 10, 1},
+      {403, 2, 2, 10, 1}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar53() {
+    return new int[][] {
+      {300, 2, 3, 9, 1}, {302, -2, 2, 9, 1}, {302, 2, 2, 9, 1},
+      {302, -2, 2, 9, 1}, {0, 0, 1, 0, 0}, {304, -2, 3, 10, 1},
+      {302, 2, 2, 10, 1}, {302, -2, 2, 10, 1}, {302, 2, 2, 10, 1},
+      {302, -2, 2, 9, 1}, {302, 2, 2, 9, 1}, {302, -2, 2, 9, 1},
+      {302, 2, 2, 9, 1}, {302, -2, 2, 9, 1}, {0, 0, 1, 0, 0},
+      {341, -2, 3, 10, 1}, {339, 2, 2, 10, 1}, {339, -2, 2, 10, 1},
+      {339, 2, 2, 10, 1}, {339, -2, 2, 9, 1}, {339, 2, 2, 9, 1},
+      {339, -2, 2, 9, 1}, {339, 2, 2, 9, 1}, {339, -2, 2, 9, 1},
+      {0, 0, 1, 0, 0}, {361, -2, 3, 10, 1}, {359, 2, 2, 10, 1},
+      {359, -2, 2, 10, 1}, {359, 2, 2, 10, 1}, {359, -2, 2, 9, 1},
+      {359, 2, 2, 9, 1}, {359, -2, 2, 9, 1}, {359, 2, 2, 9, 1},
+      {359, -2, 2, 9, 1}, {0, 0, 11, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar54() {
+    return new int[][] {
+      {455, -2, 3, 10, 1}, {453, 2, 2, 10, 1}, {453, -2, 2, 10, 1},
+      {453, 2, 2, 10, 1}, {0, 0, 1, 0, 0}, {405, -2, 3, 10, 1},
+      {403, 2, 2, 10, 1}, {403, -2, 2, 10, 1}, {403, 2, 2, 10, 1},
+      {0, 0, 1, 0, 0}, {455, -2, 3, 10, 1}, {453, 2, 2, 10, 1},
+      {453, -2, 2, 10, 1}, {453, 2, 2, 10, 1}, {0, 0, 1, 0, 0},
+      {540, -2, 3, 10, 1}, {538, 2, 2, 10, 1}, {538, -2, 2, 10, 1},
+      {538, 2, 2, 10, 1}, {540, 0, 2, 10, 1}, {538, -2, 2, 10, 1},
+      {538, 2, 2, 10, 1}, {538, -2, 2, 10, 1}, {538, 2, 2, 10, 1},
+      {538, -2, 2, 10, 1}, {538, 2, 2, 10, 1}, {538, -2, 2, 10, 1},
+      {538, 2, 2, 10, 1}, {538, -2, 2, 10, 1}, {538, 2, 2, 10, 1},
+      {538, -2, 2, 10, 1}, {538, 2, 2, 10, 1}, {538, -2, 2, 10, 1},
+      {538, 2, 2, 10, 1}, {538, -2, 2, 10, 1}, {538, 2, 2, 10, 1},
+      {538, -2, 2, 10, 1}, {538, 2, 2, 10, 1}, {538, -2, 2, 10, 1},
+      {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar55() {
+    return new int[][] {
+      {0, 0, 80, 0, 0}
+    };
+  }
+
+  /* === BASS (triangle) === */
+
+  @Override
+  public Track getBass() {
+    Track t = new Track();
+    // bar 0
+    for (int i = 0; i < 2; i++) {
+      t.addTriRegs(triBar00());
+    }
+    // bar 2
+    for (int i = 0; i < 2; i++) {
+      t.addTriRegs(triBar02());
+    }
+    // bar 4
+    for (int i = 0; i < 2; i++) {
+      t.addTriRegs(triBar04());
+    }
+    // bar 6
+    t.addTriRegs(triBar00());
+    t.addTriRegs(triBar07());
+    t.addTriRegs(triBar08());
+    t.addTriRegs(triBar00());
+    // bar 10
+    for (int i = 0; i < 2; i++) {
+      t.addTriRegs(triBar02());
+    }
+    // bar 12
+    for (int i = 0; i < 2; i++) {
+      t.addTriRegs(triBar04());
+    }
+    // bar 14
+    t.addTriRegs(triBar00());
+    t.addTriRegs(triBar07());
+    t.addTriRegs(triBar16());
+    t.addTriRegs(triBar17());
+    t.addTriRegs(triBar18());
+    t.addTriRegs(triBar19());
+    t.addTriRegs(triBar20());
+    t.addTriRegs(triBar17());
+    t.addTriRegs(triBar22());
+    t.addTriRegs(triBar23());
+    // bar 24
+    for (int i = 0; i < 2; i++) {
+      t.addTriRegs(triBar00());
+    }
+    // bar 26
+    for (int i = 0; i < 2; i++) {
+      t.addTriRegs(triBar02());
+    }
+    // bar 28
+    for (int i = 0; i < 2; i++) {
+      t.addTriRegs(triBar04());
+    }
+    // bar 30
+    t.addTriRegs(triBar00());
+    t.addTriRegs(triBar07());
+    t.addTriRegs(triBar08());
+    t.addTriRegs(triBar00());
+    // bar 34
+    for (int i = 0; i < 2; i++) {
+      t.addTriRegs(triBar02());
+    }
+    // bar 36
+    for (int i = 0; i < 2; i++) {
+      t.addTriRegs(triBar04());
+    }
+    // bar 38
+    t.addTriRegs(triBar00());
+    t.addTriRegs(triBar07());
+    t.addTriRegs(triBar16());
+    t.addTriRegs(triBar17());
+    t.addTriRegs(triBar18());
+    t.addTriRegs(triBar19());
+    t.addTriRegs(triBar20());
+    t.addTriRegs(triBar17());
+    t.addTriRegs(triBar22());
+    t.addTriRegs(triBar47());
+    t.addTriRegs(triBar48());
+    t.addTriRegs(triBar49());
+    t.addTriRegs(triBar50());
+    t.addTriRegs(triBar51());
+    t.addTriRegs(triBar48());
+    t.addTriRegs(triBar53());
+    t.addTriRegs(triBar54());
+    t.addTriRegs(triBar55());
+    return t;
+  }
+
+  private static int[][] triBar00() {
+    return new int[][] {
+      {201, 0, 9}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1},
+      {201, 0, 9}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1},
+      {201, 0, 9}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1},
+      {201, 0, 9}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1}
+    };
+  }
+
+  private static int[][] triBar02() {
+    return new int[][] {
+      {254, 0, 9}, {0, 0, 1}, {254, 0, 4}, {0, 0, 1}, {254, 0, 4}, {0, 0, 1},
+      {254, 0, 9}, {0, 0, 1}, {254, 0, 4}, {0, 0, 1}, {254, 0, 4}, {0, 0, 1},
+      {254, 0, 9}, {0, 0, 1}, {254, 0, 4}, {0, 0, 1}, {254, 0, 4}, {0, 0, 1},
+      {254, 0, 9}, {0, 0, 1}, {254, 0, 4}, {0, 0, 1}, {254, 0, 4}, {0, 0, 1}
+    };
+  }
+
+  private static int[][] triBar04() {
+    return new int[][] {
+      {226, 0, 9}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1},
+      {226, 0, 9}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1},
+      {226, 0, 9}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1},
+      {226, 0, 9}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1}
+    };
+  }
+
+  private static int[][] triBar07() {
+    return new int[][] {
+      {201, 0, 9}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1},
+      {201, 0, 9}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1},
+      {201, 0, 9}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1},
+      {226, 0, 9}, {0, 0, 1}, {201, 0, 10}
+    };
+  }
+
+  private static int[][] triBar08() {
+    return new int[][] {
+      {201, 0, 6}, {0, 0, 4}, {201, 0, 4}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1},
+      {201, 0, 9}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1},
+      {201, 0, 9}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1},
+      {201, 0, 9}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1}
+    };
+  }
+
+  private static int[][] triBar16() {
+    return new int[][] {
+      {201, 0, 6}, {0, 0, 4}, {190, 0, 4}, {0, 0, 1}, {190, 0, 4}, {0, 0, 1},
+      {190, 0, 9}, {0, 0, 1}, {190, 0, 4}, {0, 0, 1}, {190, 0, 4}, {0, 0, 1},
+      {190, 0, 9}, {0, 0, 1}, {127, 0, 4}, {0, 0, 1}, {127, 0, 4}, {0, 0, 1},
+      {151, 0, 4}, {0, 0, 1}, {151, 0, 4}, {0, 0, 1}, {151, 0, 9}, {0, 0, 1}
+    };
+  }
+
+  private static int[][] triBar17() {
+    return new int[][] {
+      {0, 0, 10}, {190, 0, 4}, {0, 0, 1}, {190, 0, 4}, {0, 0, 1}, {151, 0, 9},
+      {0, 0, 1}, {190, 0, 4}, {0, 0, 1}, {190, 0, 4}, {0, 0, 1}, {100, 0, 9},
+      {0, 0, 1}, {151, 0, 4}, {0, 0, 1}, {151, 0, 4}, {0, 0, 1}, {127, 0, 9},
+      {0, 0, 1}, {190, 0, 4}, {0, 0, 1}, {190, 0, 4}, {0, 0, 1}
+    };
+  }
+
+  private static int[][] triBar18() {
+    return new int[][] {
+      {201, 0, 9}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1},
+      {201, 0, 9}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1},
+      {201, 0, 9}, {0, 0, 1}, {134, 0, 4}, {0, 0, 1}, {134, 0, 4}, {0, 0, 1},
+      {169, 0, 4}, {0, 0, 1}, {169, 0, 4}, {0, 0, 1}, {113, 0, 9}, {0, 0, 1}
+    };
+  }
+
+  private static int[][] triBar19() {
+    return new int[][] {
+      {0, 0, 10}, {201, 0, 4}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1}, {169, 0, 9},
+      {0, 0, 1}, {201, 0, 4}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1}, {113, 0, 9},
+      {0, 0, 1}, {169, 0, 4}, {0, 0, 1}, {169, 0, 4}, {0, 0, 1}, {134, 0, 9},
+      {0, 0, 1}, {201, 0, 4}, {0, 0, 1}, {201, 0, 4}, {0, 0, 1}
+    };
+  }
+
+  private static int[][] triBar20() {
+    return new int[][] {
+      {190, 0, 9}, {0, 0, 1}, {190, 0, 4}, {0, 0, 1}, {190, 0, 4}, {0, 0, 1},
+      {190, 0, 9}, {0, 0, 1}, {190, 0, 4}, {0, 0, 1}, {190, 0, 4}, {0, 0, 1},
+      {190, 0, 9}, {0, 0, 1}, {127, 0, 4}, {0, 0, 1}, {127, 0, 4}, {0, 0, 1},
+      {151, 0, 4}, {0, 0, 1}, {151, 0, 4}, {0, 0, 1}, {151, 0, 9}, {0, 0, 1}
+    };
+  }
+
+  private static int[][] triBar22() {
+    return new int[][] {
+      {226, 0, 9}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1},
+      {226, 0, 9}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1},
+      {226, 0, 9}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1},
+      {226, 0, 9}, {0, 0, 1}, {213, 0, 9}, {0, 0, 1}
+    };
+  }
+
+  private static int[][] triBar23() {
+    return new int[][] {
+      {0, 0, 10}, {213, 0, 9}, {0, 0, 1}, {213, 0, 9}, {0, 0, 1}, {213, 0, 9},
+      {0, 0, 1}, {213, 0, 16}, {0, 0, 24}
+    };
+  }
+
+  private static int[][] triBar47() {
+    return new int[][] {
+      {0, 0, 10}, {213, 0, 9}, {0, 0, 1}, {213, 0, 9}, {0, 0, 1}, {213, 0, 9},
+      {0, 0, 1}, {213, 0, 16}, {0, 0, 14}, {254, 0, 10}
+    };
+  }
+
+  private static int[][] triBar48() {
+    return new int[][] {
+      {254, 0, 6}, {0, 0, 4}, {254, 0, 4}, {0, 0, 1}, {254, 0, 4}, {0, 0, 1},
+      {254, 0, 9}, {0, 0, 1}, {254, 0, 4}, {0, 0, 1}, {254, 0, 4}, {0, 0, 1},
+      {254, 0, 9}, {0, 0, 1}, {254, 0, 4}, {0, 0, 1}, {254, 0, 4}, {0, 0, 1},
+      {254, 0, 9}, {0, 0, 1}, {226, 0, 10}
+    };
+  }
+
+  private static int[][] triBar49() {
+    return new int[][] {
+      {226, 0, 6}, {0, 0, 4}, {226, 0, 4}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1},
+      {226, 0, 9}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1},
+      {226, 0, 9}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1},
+      {226, 0, 9}, {0, 0, 1}, {403, 0, 10}
+    };
+  }
+
+  private static int[][] triBar50() {
+    return new int[][] {
+      {403, 0, 6}, {0, 0, 4}, {201, 0, 9}, {0, 0, 1}, {359, 0, 9}, {0, 0, 1},
+      {179, 0, 9}, {0, 0, 1}, {339, 0, 9}, {0, 0, 1}, {169, 0, 9}, {0, 0, 1},
+      {359, 0, 9}, {0, 0, 1}, {403, 0, 10}
+    };
+  }
+
+  private static int[][] triBar51() {
+    return new int[][] {
+      {403, 0, 6}, {0, 0, 4}, {201, 0, 9}, {0, 0, 1}, {359, 0, 9}, {0, 0, 1},
+      {179, 0, 9}, {0, 0, 1}, {339, 0, 9}, {0, 0, 1}, {169, 0, 9}, {0, 0, 1},
+      {359, 0, 9}, {0, 0, 1}, {254, 0, 10}
+    };
+  }
+
+  private static int[][] triBar53() {
+    return new int[][] {
+      {226, 0, 6}, {0, 0, 4}, {226, 0, 4}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1},
+      {226, 0, 9}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1},
+      {226, 0, 9}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1}, {226, 0, 4}, {0, 0, 1},
+      {213, 0, 16}, {0, 0, 4}
+    };
+  }
+
+  private static int[][] triBar54() {
+    return new int[][] {
+      {201, 0, 16}, {0, 0, 4}, {143, 16, 4}, {0, 0, 1}, {143, 16, 4}, {0, 0, 1},
+      {150, 16, 4}, {0, 0, 1}, {150, 16, 4}, {0, 0, 1}, {167, 16, 4}, {0, 0, 1},
+      {167, 16, 4}, {0, 0, 1}, {185, 16, 4}, {0, 0, 1}, {185, 16, 4}, {0, 0, 1},
+      {226, 0, 9}, {0, 0, 1}, {201, 0, 9}, {0, 0, 1}
+    };
+  }
+
+  private static int[][] triBar55() {
+    return new int[][] {
+      {0, 0, 10}, {226, 0, 9}, {0, 0, 1}, {201, 0, 16}, {0, 0, 4}, {226, 0, 9},
+      {0, 0, 1}, {213, 0, 9}, {0, 0, 1}, {201, 0, 16}, {0, 0, 4}
+    };
+  }
+
+  /* === DRUMS (noise) === */
+
+  @Override
+  public Track getDrums() {
+    Track t = new Track();
+    // bar 0
+    for (int i = 0; i < 56; i++) {
+      t.addNoiseRegs(NOISE_STEP, noiBar00());
+    }
+    return t;
+  }
+
+  private static int[][] noiBar00() {
+    return new int[][] {
+      {NZ2, 1, 15, 0}, {NZ2, 2, 5, 0}, {R, 7, 0, 0}, {NZ2, 1, 15, 0},
+      {NZ2, 2, 5, 0}, {R, 2, 0, 0}, {NZ2, 1, 15, 0}, {NZ2, 2, 5, 0},
+      {R, 2, 0, 0}, {NZ7, 2, 15, 0}, {NZ7, 3, 11, 0}, {NZ7, 3, 7, 0},
+      {NZ7, 1, 3, 0}, {R, 1, 0, 0}, {NZ2, 1, 15, 0}, {NZ2, 2, 5, 0},
+      {R, 2, 0, 0}, {NZ2, 1, 15, 0}, {NZ2, 2, 5, 0}, {R, 2, 0, 0},
+      {NZ2, 1, 15, 0}, {NZ2, 2, 5, 0}, {R, 7, 0, 0}, {NZ2, 1, 15, 0},
+      {NZ2, 2, 5, 0}, {R, 2, 0, 0}, {NZ2, 1, 15, 0}, {NZ2, 2, 5, 0},
+      {R, 2, 0, 0}, {NZ7, 2, 15, 0}, {NZ7, 3, 11, 0}, {NZ7, 3, 7, 0},
+      {NZ7, 1, 3, 0}, {R, 1, 0, 0}, {NZ2, 1, 15, 0}, {NZ2, 2, 5, 0},
+      {R, 2, 0, 0}, {NZ2, 1, 15, 0}, {NZ2, 2, 5, 0}, {R, 2, 0, 0}
+    };
+  }
 }
