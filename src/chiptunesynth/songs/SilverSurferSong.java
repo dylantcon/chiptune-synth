@@ -4,1207 +4,1155 @@ import chiptunesynth.ChiptuneSong;
 import chiptunesynth.Track;
 
 /**
- * Silver Surfer  title theme (Tim Follin / Geoff Follin, 1990).
+ * Silver Surfer, title theme (Tim Follin and Geoff Follin, 1990).
  *
- * Transcribed bar-for-bar from an NSFImport capture (silver-surfer.txt,
- * 1 row = 1 NTSC frame). Measured structure: a 112-frame play-once head,
- * then a 5,376-frame loop = 48 bars of 112 frames  the native grid is a
- * 7-frame sixteenth (~128.8 BPM), so this song writes on W=112 with
- * tempoScale 1.0 and wraps via getLoopStartFrames().
+ * The data comes from the game's own music driver. NsfRegisterDump ran the
+ * NSF file and logged the APU registers on every frame. The pulse and noise
+ * rows below are those registers. The song is a 112-frame head and then a
+ * 48-bar loop. A bar is 112 frames and a sixteenth note is 7 frames.
  *
- * The Follin engineering, straight from the capture:
- *  - The volume column IS the instrument: cascades are gated v3/v0 every
- *    few frames (the echo shimmer), the groove pumps a dip-and-swell
- *    envelope painted in 1-frame volume steps (addSegs register rows),
- *    and P2's washes climb a v1..v6 staircase across every bar (washBar).
- *    Because the capture paints every envelope itself, all pulse tracks
- *    run withDecay(SUSTAINED)  layering our decay on top double-fades.
- *  - Channels swap roles per section. The triangle alone is a drum AND the
- *    bassline: a 5-frame pitch dive (AS2/GS3 -> E2 -> C2 -> A1 -> GS1) on
- *    every beat is the kick, with the actual bass notes woven between.
- *  - Duty is choreography, not decoration: P1 50% / P2 12.5% through the
- *    intro, thin V00 for the pump, V03 fat lead for the solo, and the
- *    bars 32-35 dialogue flips V02/V03/V00 mid-bar on both pulses with
- *    P2 trailing P1 by 21 frames.
- *  - The solo's deep vibrato is a +/-1-semitone note-table warble at ~5 Hz
- *    with fine-pitch smoothing; long holds use withVibrato(1.0, 5.0, d)
- *    (the delay models the flat start), short warbles stay literal.
+ * How the Follins made it flow:
+ *  - PITCH NEVER STEPS. The driver adds a small number to the period register
+ *    on every frame. The solo vibrato is a ramp up and a ramp down, 12 frames
+ *    per cycle. The intro cascade is one glide over four octaves. Each row
+ *    holds one ramp: {period, step, frames, volume, duty}.
+ *  - VOLUME IS THE INSTRUMENT. The cascades are cut into echoes by volume 3
+ *    and volume 0. The pump groove dips and swells in one-frame steps. The
+ *    washes on pulse 2 climb from volume 1 to 6 in every bar, which pulls the
+ *    ear across the bar line.
+ *  - CHANNELS CHANGE ROLES. The triangle is the kick drum and the bass. A
+ *    five-frame dive on the beat is the kick, and the bass notes sit between.
+ *  - DUTY IS CHOREOGRAPHY. In bars 32-35 the two pulses trade a phrase and
+ *    change duty in the middle of the bar.
  *
- * Form (48-bar loop): cascade intro (0-3), pump groove (4-11), lead solo
- * (12-31), duty-choreographed echo dialogue (32-35), comedown (36-39),
- * outro washes over half-time kit (40-47).
+ * Form: cascade (0-3), pump groove (4-11), solo (12-31), dialogue (32-35),
+ * comedown (36-39), outro (40-47).
+ *
+ * LOOP: pulse 2 plays the cascade at duty 0 the first time and at duty 3 on
+ * every later pass. So the play-once part is the head plus the first cascade,
+ * and the second cascade is written at the end of the loop.
  */
 public class SilverSurferSong implements ChiptuneSong {
 
   // native grid: 7-frame sixteenth, 28-frame quarter, 112-frame bar
   private static final int W = 112;
 
-  private static final int HEAD_BARS = 1;
+  // the head and the first cascade play once
+  private static final int PLAY_ONCE_BARS = 5;
 
-  // 2A03 duty register values as written by the capture's Vxx column
-  private static final double D_V00 = 0.125;
-  private static final double D_V01 = 0.25;
-  private static final double D_V02 = 0.50;
-  private static final double D_V03 = 0.75;
-
-  // The capture's volume column (0..15) -> amplitude. One knob scales the
-  // whole pulse mix so Follin's internal balance survives ear-tuning.
+  // Hardware volume (0-15) to amplitude. This lifts both pulses together, so
+  // the balance inside the original volume column is kept.
   private static final double V_STEP = 1.9 / 15.0;
 
-  private static double V(int v) {
-    return v * V_STEP;
+  // The same for the noise channel. Raise it for louder drums.
+  private static final double NOISE_STEP = 1.9 / 15.0;
+
+  // duty register value of the pulse 2 cascade on the first and later passes
+  private static final int CASCADE_DUTY_FIRST = 0;
+  private static final int CASCADE_DUTY_LOOP = 3;
+
+  private static void regs(Track t, int[][] rows) {
+    t.addRegs(V_STEP, rows);
+  }
+
+  private static void segs(Track t, int[][] rows) {
+    t.addSegs(NOISE_STEP, rows);
   }
 
   @Override
   public int getLoopStartFrames() {
-    return HEAD_BARS * W;
+    return PLAY_ONCE_BARS * W;
   }
 
   /* ==================== LEAD (pulse 1) ==================== */
 
   @Override
   public Track getLead() {
-    Track t = new Track().withDefaults(V(3), D_V02);
-    t.addNotes(p1Head());
-    t.addNotes(p1Intro());                    // bars 0-3, cascade
-    t.addNotes(p1Pump0());                    // bars 4-11, the pump groove
-    for (int i = 0; i < 3; i++) {
-      t.addNotes(p1Pump1());
-      t.addNotes(p1Pump2());
+    Track t = new Track();
+    regs(t, p1Head());                        // the rising rocket
+    p1Cascade(t);                             // bars 0-3
+    for (int i = 0; i < 4; i++) {            // bars 4-11, the pump
+      regs(t, p1Bar04());
+      regs(t, p1Bar05());
     }
-    t.addNotes(p1Pump1());
-    t.addNotes(p1B12());                      // bars 12-31, the solo
-    t.addNotes(p1B13());
-    t.addNotes(p1B14());
-    t.addNotes(p1B15());
-    t.addNotes(p1B16());
-    t.addNotes(p1B17());
-    t.addNotes(p1B18());
-    t.addNotes(p1B19());
-    t.addNotes(p1B20());
-    t.addNotes(p1B21());
-    t.addNotes(p1B22());
-    t.addNotes(p1B23());
-    t.addNotes(p1B24());
-    t.addNotes(p1B25());
-    t.addNotes(p1B26());
-    t.addNotes(p1B27());
-    t.addNotes(p1B28());
-    t.addNotes(p1B29());
-    t.addNotes(p1B30());
-    t.addNotes(p1B31());
-    t.addNotes(p1Echo());                     // bars 32-35, duty dialogue
-    t.addNotes(p1Comedown());                 // bars 36-37
-    for (int i = 0; i < 10; i++) {
-      t.addNotes(p1Vamp());                   // bars 38-47
+    // bars 12-27, the solo
+    regs(t, p1Bar12());
+    regs(t, p1Bar13());
+    regs(t, p1Bar14());
+    regs(t, p1Bar15());
+    regs(t, p1Bar16());
+    regs(t, p1Bar17());
+    regs(t, p1Bar18());
+    regs(t, p1Bar19());
+    regs(t, p1Bar20());
+    regs(t, p1Bar21());
+    regs(t, p1Bar22());
+    regs(t, p1Bar23());
+    regs(t, p1Bar24());
+    regs(t, p1Bar25());
+    regs(t, p1Bar26());
+    regs(t, p1Bar27());
+    for (int i = 0; i < 2; i++) {            // bars 28-31
+      regs(t, p1Bar28());
+      regs(t, p1Bar29());
     }
+    for (int i = 0; i < 2; i++) {            // bars 32-35, dialogue
+      regs(t, p1Bar32());
+      regs(t, p1Bar33());
+    }
+    regs(t, p1Bar36());                       // bars 36-37, comedown
+    regs(t, p1Bar36());
+    for (int i = 0; i < 10; i++) {            // bars 38-47, vamp
+      regs(t, p1Bar38());
+    }
+    p1Cascade(t);
     return t;
   }
 
-  // Play-once head: an accelerating four-octave chromatic rocket, launched
-  // under P2's waterfall. Duty V02 from the capture's first row.
-  private static Track p1Head() {
-    Track t = new Track().withDefaults(V(3), D_V02).withDecay(SOSTENUTO);
-    t.withVolume(V(3));
-    t.addNotes(AS2, 3, B2, 6, C3, 7, CS3, 5, D3, 6, DS3, 5, 
-        E3, 5, F3, 5, FS3, 4, G3, 4, GS3, 4, A3, 4, 
-        AS3, 3, B3, 3, C4, 4, CS4, 2, D4, 3, DS4, 3, 
-        E4, 2, F4, 3, FS4, 2, G4, 2, GS4, 2, A4, 2, 
-        AS4, 1, B4, 2, C5, 2, CS5, 1, D5, 1, DS5, 2, 
-        E5, 1, F5, 1, FS5, 1, G5, 1, GS5, 1, A5, 1, 
-        AS5, 1, B5, 1, C6, 1, D6, 1, DS6, 1, F6, 1, 
-        G6, 1, A6, 1);
-    return t;
+  private static void p1Cascade(Track t) {
+    regs(t, p1Bar00());
+    regs(t, p1Bar01());
+    regs(t, p1Bar02());
+    regs(t, p1Bar03());
   }
 
-  // Bars 0-3: P1's half of the twin cascade  the same four-octave fall
-  // and climb as P2, on its own v3/v0 gate phase (the gates arrive here
-  // as literal rests: v0 IS silence on hardware too).
-  private static Track p1Intro() {
-    Track t = new Track().withDefaults(V(3), D_V02).withDecay(SOSTENUTO);
-    t.withVolume(V(3));
-    t.addNotes(105, 2, 104, 2, R, 2, R, 1, 102, 1, 101, 2, 
-        R, 3, R, 1, 99, 2, 98, 1, R, 1, R, 3, 
-        96, 3, B6, 4, AS6, 3, A6, 1, R, 3, GS6, 3, 
-        R, 4, G6, 1, FS6, 2, R, 2, R, 2, F6, 3, 
-        E6, 5, DS6, 3, R, 2, R, 1, D6, 3, R, 1, 
-        R, 3, CS6, 3, C6, 6, B5, 2, R, 3, B5, 2, 
-        AS5, 2, R, 3, AS5, 2, R, 5, A5, 2, GS5, 2, 
-        R, 3, GS5, 3, R, 4, G5, 3, R, 1, R, 3, 
-        FS5, 6, F5, 5, R, 3, F5, 1, E5, 2, R, 4, 
-        E5, 3, R, 1, R, 3, DS5, 7, D5, 4, R, 3, 
-        D5, 3, R, 1, R, 3, CS5, 9, C5, 2, R, 3, 
-        C5, 4, R, 3, B4, 2, R, 5, B4, 4, R, 2, 
-        R, 1, AS4, 3, R, 4, AS4, 3, R, 3, R, 1, 
-        A4, 7, AS2, 4, R, 2, R, 1, B2, 3, R, 4, 
-        B2, 3, R, 2, R, 2, C3, 11, R, 3, CS3, 3, 
-        R, 4, CS3, 1, D3, 2, R, 4, D3, 5, DS3, 6, 
-        R, 3, DS3, 2, E3, 1, R, 4, E3, 5, F3, 6, 
-        R, 3, FS3, 4, R, 3, FS3, 2, R, 5, G3, 3, 
-        GS3, 1, R, 3, GS3, 3, R, 1, R, 3, A3, 3, 
-        R, 1, R, 3, AS3, 4, B3, 6, C4, 1, R, 3, 
-        C4, 3, R, 4, CS4, 1, D4, 2, R, 4, DS4, 5, 
-        E4, 5, F4, 1, R, 3, F4, 1, FS4, 2, R, 2, 
-        R, 2, G4, 2, GS4, 4, A4, 4, AS4, 1, R, 2, 
-        R, 1, B4, 3, C5, 1, R, 2, R, 1, CS5, 2, 
-        R, 2, R, 3, E5, 2, F5, 2, R, 1, R, 2, 
-        G5, 2, GS5, 1, R, 1, R, 2, R, 1, B5, 2, 
-        C6, 1, R, 1, R, 1, R, 1, R, 1, DS6, 1, 
-        E6, 1, F6, 1, FS6, 1, G6, 1, GS6, 1, A6, 1);
-    return t;
+  private static int[][] p1Head() {
+    return new int[][] {
+      {951, -8, 112, 3, 2}
+    };
   }
 
-  // Bars 4-11: the pump. Octave-pop on every beat with a painted
-  // dip-and-swell envelope (v6..v1..v6), ghost ticks between, thin V00.
-  // Register-log rows: {pitch, frames, volume 0-15}.
-  private static Track p1Pump0() {
-    Track t = new Track().withDefaults(V(6), D_V00).withDecay(SOSTENUTO);
-    t.addSegs(V_STEP, new int[][] {
-      {CS3, 1, 6}, {CS4, 1, 5}, {CS3, 1, 4}, {CS3, 1, 3}, {CS3, 1, 2}, {CS3, 1, 1},
-      {CS3, 1, 2}, {CS3, 1, 3}, {CS3, 1, 4}, {CS3, 1, 5}, {CS3, 1, 6}, {R, 3, 0},
-      {CS3, 1, 6}, {R, 6, 0}, {CS3, 1, 6}, {R, 6, 0}, {CS3, 1, 6}, {CS4, 1, 5},
-      {CS3, 1, 4}, {CS3, 1, 3}, {CS3, 1, 2}, {CS3, 1, 1}, {CS3, 1, 2}, {CS3, 1, 3},
-      {CS3, 1, 4}, {CS3, 1, 5}, {CS3, 1, 6}, {R, 3, 0}, {CS3, 1, 6}, {R, 6, 0},
-      {CS3, 1, 6}, {R, 6, 0}, {B2, 1, 6}, {B3, 1, 5}, {B2, 1, 4}, {B2, 1, 3},
-      {B2, 1, 2}, {B2, 1, 1}, {B2, 1, 2}, {CS3, 1, 6}, {CS4, 1, 5}, {CS3, 1, 4},
-      {CS3, 1, 3}, {CS3, 1, 2}, {CS3, 1, 1}, {CS3, 1, 2}, {CS3, 1, 3}, {CS3, 1, 4},
-      {CS3, 1, 5}, {CS3, 1, 6}, {R, 3, 0}, {B2, 1, 6}, {B3, 1, 5}, {B2, 1, 4},
-      {B2, 1, 3}, {B2, 1, 2}, {B2, 1, 1}, {B2, 1, 2}, {E3, 1, 6}, {E4, 1, 5},
-      {E3, 1, 4}, {E3, 1, 3}, {E3, 1, 2}, {E3, 1, 1}, {E3, 1, 2}, {E3, 1, 3},
-      {E3, 1, 4}, {E3, 1, 5}, {E3, 1, 6}, {R, 3, 0}, {E3, 1, 6}, {E4, 1, 5},
-      {E3, 1, 4}, {E3, 1, 3}, {E3, 1, 2}, {E3, 1, 1}, {E3, 1, 2}, {FS3, 1, 6},
-      {FS4, 1, 5}, {FS3, 1, 4}, {FS3, 1, 3}, {FS3, 1, 2}, {FS3, 1, 1}, {FS3, 1, 2}
-    });
-    return t;
+  private static int[][] p1Bar00() {
+    return new int[][] {
+      {30, 1, 4, 3, 2}, {0, 0, 3, 0, 0}, {37, 1, 3, 3, 2}, {0, 0, 4, 0, 0},
+      {44, 1, 3, 3, 2}, {0, 0, 4, 0, 0}, {51, 1, 11, 3, 2}, {0, 0, 3, 0, 0},
+      {65, 1, 3, 3, 2}, {0, 0, 4, 0, 0}, {72, 1, 3, 3, 2}, {0, 0, 4, 0, 0},
+      {79, 1, 11, 3, 2}, {0, 0, 3, 0, 0}, {93, 1, 3, 3, 2}, {0, 0, 4, 0, 0},
+      {100, 1, 11, 3, 2}, {0, 0, 3, 0, 0}, {114, 1, 4, 3, 2}, {0, 0, 3, 0, 0},
+      {121, 1, 2, 3, 2}, {0, 0, 5, 0, 0}, {128, 1, 4, 3, 2}, {0, 0, 3, 0, 0},
+      {135, 1, 3, 3, 2}, {0, 0, 4, 0, 0}
+    };
   }
 
-  private static Track p1Pump1() {
-    Track t = new Track().withDefaults(V(6), D_V00).withDecay(SOSTENUTO);
-    t.addSegs(V_STEP, new int[][] {
-      {CS3, 1, 6}, {CS4, 1, 5}, {CS3, 1, 4}, {CS3, 1, 3}, {CS3, 1, 2}, {CS3, 1, 1},
-      {CS3, 1, 2}, {CS3, 1, 3}, {CS3, 1, 4}, {CS3, 1, 5}, {CS3, 1, 6}, {R, 3, 0},
-      {CS3, 1, 6}, {R, 6, 0}, {CS3, 1, 6}, {R, 6, 0}, {CS3, 1, 6}, {CS4, 1, 5},
-      {CS3, 1, 4}, {CS3, 1, 3}, {CS3, 1, 2}, {CS3, 1, 1}, {CS3, 1, 2}, {CS3, 1, 3},
-      {CS3, 1, 4}, {CS3, 1, 5}, {CS3, 1, 6}, {R, 3, 0}, {CS3, 1, 6}, {R, 6, 0},
-      {CS3, 1, 6}, {R, 6, 0}, {B2, 1, 6}, {B3, 1, 5}, {B2, 1, 4}, {B2, 1, 3},
-      {B2, 1, 2}, {B2, 1, 1}, {B2, 1, 2}, {B2, 1, 3}, {B2, 1, 4}, {B2, 1, 5},
-      {B2, 1, 6}, {R, 3, 0}, {B2, 1, 6}, {B3, 1, 5}, {B2, 1, 4}, {B2, 1, 3},
-      {B2, 1, 2}, {B2, 1, 1}, {B2, 1, 2}, {CS3, 1, 6}, {CS4, 1, 5}, {CS3, 1, 4},
-      {CS3, 1, 3}, {CS3, 1, 2}, {CS3, 1, 1}, {CS3, 1, 2}, {E3, 1, 6}, {E4, 1, 5},
-      {E3, 1, 4}, {E3, 1, 3}, {E3, 1, 2}, {E3, 1, 1}, {E3, 1, 2}, {E3, 1, 3},
-      {E3, 1, 4}, {E3, 1, 5}, {E3, 1, 6}, {R, 3, 0}, {E3, 1, 6}, {E4, 1, 5},
-      {E3, 1, 4}, {E3, 1, 3}, {E3, 1, 2}, {E3, 1, 1}, {E3, 1, 2}, {DS3, 1, 6},
-      {DS4, 1, 5}, {DS3, 1, 4}, {DS3, 1, 3}, {DS3, 1, 2}, {DS3, 1, 1}, {DS3, 1, 2}
-    });
-    return t;
+  private static int[][] p1Bar01() {
+    return new int[][] {
+      {142, 1, 3, 3, 2}, {0, 0, 4, 0, 0}, {149, 1, 11, 3, 2}, {0, 0, 3, 0, 0},
+      {163, 1, 3, 3, 2}, {0, 0, 4, 0, 0}, {170, 1, 3, 3, 2}, {0, 0, 4, 0, 0},
+      {177, 1, 11, 3, 2}, {0, 0, 3, 0, 0}, {191, 1, 3, 3, 2}, {0, 0, 4, 0, 0},
+      {198, 1, 11, 3, 2}, {0, 0, 3, 0, 0}, {212, 1, 4, 3, 2}, {0, 0, 3, 0, 0},
+      {219, 1, 2, 3, 2}, {0, 0, 5, 0, 0}, {226, 1, 4, 3, 2}, {0, 0, 3, 0, 0},
+      {233, 1, 3, 3, 2}, {0, 0, 4, 0, 0}, {240, 1, 3, 3, 2}, {0, 0, 4, 0, 0},
+      {247, 1, 7, 3, 2}
+    };
   }
 
-  private static Track p1Pump2() {
-    Track t = new Track().withDefaults(V(6), D_V00).withDecay(SOSTENUTO);
-    t.addSegs(V_STEP, new int[][] {
-      {CS3, 1, 6}, {CS4, 1, 5}, {CS3, 1, 4}, {CS3, 1, 3}, {CS3, 1, 2}, {CS3, 1, 1},
-      {CS3, 1, 2}, {CS3, 1, 3}, {CS3, 1, 4}, {CS3, 1, 5}, {CS3, 1, 6}, {R, 3, 0},
-      {CS3, 1, 6}, {R, 6, 0}, {CS3, 1, 6}, {R, 6, 0}, {CS3, 1, 6}, {CS4, 1, 5},
-      {CS3, 1, 4}, {CS3, 1, 3}, {CS3, 1, 2}, {CS3, 1, 1}, {CS3, 1, 2}, {CS3, 1, 3},
-      {CS3, 1, 4}, {CS3, 1, 5}, {CS3, 1, 6}, {R, 3, 0}, {CS3, 1, 6}, {R, 6, 0},
-      {CS3, 1, 6}, {R, 6, 0}, {B2, 1, 6}, {B3, 1, 5}, {B2, 1, 4}, {B2, 1, 3},
-      {B2, 1, 2}, {B2, 1, 1}, {B2, 1, 2}, {CS3, 1, 6}, {CS4, 1, 5}, {CS3, 1, 4},
-      {CS3, 1, 3}, {CS3, 1, 2}, {CS3, 1, 1}, {CS3, 1, 2}, {CS3, 1, 3}, {CS3, 1, 4},
-      {CS3, 1, 5}, {CS3, 1, 6}, {R, 3, 0}, {B2, 1, 6}, {B3, 1, 5}, {B2, 1, 4},
-      {B2, 1, 3}, {B2, 1, 2}, {B2, 1, 1}, {B2, 1, 2}, {E3, 1, 6}, {E4, 1, 5},
-      {E3, 1, 4}, {E3, 1, 3}, {E3, 1, 2}, {E3, 1, 1}, {E3, 1, 2}, {E3, 1, 3},
-      {E3, 1, 4}, {E3, 1, 5}, {E3, 1, 6}, {R, 3, 0}, {E3, 1, 6}, {E4, 1, 5},
-      {E3, 1, 4}, {E3, 1, 3}, {E3, 1, 2}, {E3, 1, 1}, {E3, 1, 2}, {FS3, 1, 6},
-      {FS4, 1, 5}, {FS3, 1, 4}, {FS3, 1, 3}, {FS3, 1, 2}, {FS3, 1, 1}, {FS3, 1, 2}
-    });
-    return t;
+  private static int[][] p1Bar02() {
+    return new int[][] {
+      {955, -4, 4, 3, 2}, {0, 0, 3, 0, 0}, {927, -4, 3, 3, 2}, {0, 0, 4, 0, 0},
+      {899, -4, 3, 3, 2}, {0, 0, 4, 0, 0}, {871, -4, 11, 3, 2}, {0, 0, 3, 0, 0},
+      {815, -4, 3, 3, 2}, {0, 0, 4, 0, 0}, {787, -4, 3, 3, 2}, {0, 0, 4, 0, 0},
+      {759, -4, 11, 3, 2}, {0, 0, 3, 0, 0}, {703, -4, 3, 3, 2}, {0, 0, 4, 0, 0},
+      {675, -4, 11, 3, 2}, {0, 0, 3, 0, 0}, {619, -4, 4, 3, 2}, {0, 0, 3, 0, 0},
+      {591, -4, 2, 3, 2}, {0, 0, 5, 0, 0}, {563, -4, 4, 3, 2}, {0, 0, 3, 0, 0},
+      {535, -4, 3, 3, 2}, {0, 0, 4, 0, 0}
+    };
   }
 
-  // Bar 12: the lead's entrance  a ghost pickup, a two-octave chromatic
-  // rip (addRun), and the held DS5 under deep table-warble vibrato.
-  private static Track p1B12() {
-    Track t = new Track().withDefaults(V(1), D_V03).withDecay(SOSTENUTO);
-    t.addNotes(E3, 1);
-    t.withVolume(V(3));
-    t.addRun(F3, D5, 1);
-    t.withVibrato(1.0, 5.0, 4);
-    t.addNotes(DS5, 89);
-    t.withNoFx();
-    return t;
+  private static int[][] p1Bar03() {
+    return new int[][] {
+      {507, -4, 3, 3, 2}, {0, 0, 4, 0, 0}, {479, -4, 11, 3, 2}, {0, 0, 3, 0, 0},
+      {423, -4, 3, 3, 2}, {0, 0, 4, 0, 0}, {395, -4, 3, 3, 2}, {0, 0, 4, 0, 0},
+      {367, -4, 11, 3, 2}, {0, 0, 3, 0, 0}, {311, -4, 3, 3, 2}, {0, 0, 4, 0, 0},
+      {283, -4, 11, 3, 2}, {0, 0, 3, 0, 0}, {227, -4, 4, 3, 2}, {0, 0, 3, 0, 0},
+      {199, -4, 2, 3, 2}, {0, 0, 5, 0, 0}, {171, -4, 4, 3, 2}, {0, 0, 3, 0, 0},
+      {143, -4, 3, 3, 2}, {0, 0, 4, 0, 0}, {115, -4, 3, 3, 2}, {0, 0, 4, 0, 0},
+      {87, -4, 7, 3, 2}
+    };
   }
 
-  // Bar 13: the DS5 rings on across the bar line, hands off through a v1
-  // ghost to a second hold on E5 whose warble starts 12 frames in (the
-  // vibrato delay models the capture's flat start exactly).
-  private static Track p1B13() {
-    Track t = new Track().withDefaults(V(3), D_V03).withDecay(SOSTENUTO);
-    t.withVibrato(1.0, 5.0, 0);
-    t.addNotes(DS5, 56);
-    t.withNoFx();
-    t.withVolume(V(1));
-    t.addNotes(E5, 1);
-    t.withVolume(V(3));
-    t.withVibrato(1.0, 5.0, 12);
-    t.addNotes(E5, 55);
-    t.withNoFx();
-    return t;
+  private static int[][] p1Bar04() {
+    return new int[][] {
+      {807, 0, 1, 6, 0}, {403, 0, 1, 5, 0}, {808, 0, 1, 4, 0},
+      {808, 0, 1, 3, 0}, {808, 0, 1, 2, 0}, {808, 0, 1, 1, 0},
+      {808, 0, 1, 2, 0}, {808, 0, 1, 3, 0}, {808, 0, 1, 4, 0},
+      {808, 0, 1, 5, 0}, {808, 0, 1, 6, 0}, {0, 0, 3, 0, 0}, {808, 0, 1, 6, 0},
+      {0, 0, 6, 0, 0}, {808, 0, 1, 6, 0}, {0, 0, 6, 0, 0}, {807, 0, 1, 6, 0},
+      {403, 0, 1, 5, 0}, {808, 0, 1, 4, 0}, {808, 0, 1, 3, 0},
+      {808, 0, 1, 2, 0}, {808, 0, 1, 1, 0}, {808, 0, 1, 2, 0},
+      {808, 0, 1, 3, 0}, {808, 0, 1, 4, 0}, {808, 0, 1, 5, 0},
+      {808, 0, 1, 6, 0}, {0, 0, 3, 0, 0}, {808, 0, 1, 6, 0}, {0, 0, 6, 0, 0},
+      {808, 0, 1, 6, 0}, {0, 0, 6, 0, 0}, {905, 0, 1, 6, 0}, {452, 0, 1, 5, 0},
+      {906, 0, 1, 4, 0}, {906, 0, 1, 3, 0}, {906, 0, 1, 2, 0},
+      {906, 0, 1, 1, 0}, {906, 0, 1, 2, 0}, {807, 0, 1, 6, 0},
+      {403, 0, 1, 5, 0}, {808, 0, 1, 4, 0}, {808, 0, 1, 3, 0},
+      {808, 0, 1, 2, 0}, {808, 0, 1, 1, 0}, {808, 0, 1, 2, 0},
+      {808, 0, 1, 3, 0}, {808, 0, 1, 4, 0}, {808, 0, 1, 5, 0},
+      {808, 0, 1, 6, 0}, {0, 0, 3, 0, 0}, {905, 0, 1, 6, 0}, {452, 0, 1, 5, 0},
+      {906, 0, 1, 4, 0}, {906, 0, 1, 3, 0}, {906, 0, 1, 2, 0},
+      {906, 0, 1, 1, 0}, {906, 0, 1, 2, 0}, {678, 0, 1, 6, 0},
+      {339, 0, 1, 5, 0}, {679, 0, 1, 4, 0}, {679, 0, 1, 3, 0},
+      {679, 0, 1, 2, 0}, {679, 0, 1, 1, 0}, {679, 0, 1, 2, 0},
+      {679, 0, 1, 3, 0}, {679, 0, 1, 4, 0}, {679, 0, 1, 5, 0},
+      {679, 0, 1, 6, 0}, {0, 0, 3, 0, 0}, {678, 0, 1, 6, 0}, {339, 0, 1, 5, 0},
+      {679, 0, 1, 4, 0}, {679, 0, 1, 3, 0}, {679, 0, 1, 2, 0},
+      {679, 0, 1, 1, 0}, {679, 0, 1, 2, 0}, {604, 0, 1, 6, 0},
+      {302, 0, 1, 5, 0}, {605, 0, 1, 4, 0}, {605, 0, 1, 3, 0},
+      {605, 0, 1, 2, 0}, {605, 0, 1, 1, 0}, {605, 0, 1, 2, 0}
+    };
   }
 
-  private static Track p1B14() {
-    Track t = new Track().withDefaults(V(3), D_V03).withDecay(SOSTENUTO);
-    t.withVolume(V(1));
-    t.addNotes(F5, 1);
-    t.withVolume(V(3));
-    t.addNotes(FS5, 12, FS5, 2, G5, 1, FS5, 3, F5, 5, FS5, 3, 
-        G5, 1, FS5, 3, F5, 5, FS5, 3, G5, 1, FS5, 2);
-    t.withVolume(V(1));
-    t.addNotes(F5, 1);
-    t.withVolume(V(3));
-    t.addNotes(F5, 6);
-    t.withVolume(V(1));
-    t.addNotes(E5, 1);
-    t.withVolume(V(3));
-    t.addNotes(E5, 6);
-    t.withVolume(V(1));
-    t.addNotes(DS5, 1);
-    t.withVolume(V(3));
-    t.addNotes(DS5, 12, DS5, 2, E5, 1, DS5, 4, D5, 3, DS5, 4, 
-        E5, 1, DS5, 4, D5, 3, DS5, 4, E5, 1, DS5, 4, 
-        D5, 3, DS5, 4, E5, 1, DS5, 4);
-    return t;
+  private static int[][] p1Bar05() {
+    return new int[][] {
+      {807, 0, 1, 6, 0}, {403, 0, 1, 5, 0}, {808, 0, 1, 4, 0},
+      {808, 0, 1, 3, 0}, {808, 0, 1, 2, 0}, {808, 0, 1, 1, 0},
+      {808, 0, 1, 2, 0}, {808, 0, 1, 3, 0}, {808, 0, 1, 4, 0},
+      {808, 0, 1, 5, 0}, {808, 0, 1, 6, 0}, {0, 0, 3, 0, 0}, {808, 0, 1, 6, 0},
+      {0, 0, 6, 0, 0}, {808, 0, 1, 6, 0}, {0, 0, 6, 0, 0}, {807, 0, 1, 6, 0},
+      {403, 0, 1, 5, 0}, {808, 0, 1, 4, 0}, {808, 0, 1, 3, 0},
+      {808, 0, 1, 2, 0}, {808, 0, 1, 1, 0}, {808, 0, 1, 2, 0},
+      {808, 0, 1, 3, 0}, {808, 0, 1, 4, 0}, {808, 0, 1, 5, 0},
+      {808, 0, 1, 6, 0}, {0, 0, 3, 0, 0}, {808, 0, 1, 6, 0}, {0, 0, 6, 0, 0},
+      {808, 0, 1, 6, 0}, {0, 0, 6, 0, 0}, {905, 0, 1, 6, 0}, {452, 0, 1, 5, 0},
+      {906, 0, 1, 4, 0}, {906, 0, 1, 3, 0}, {906, 0, 1, 2, 0},
+      {906, 0, 1, 1, 0}, {906, 0, 1, 2, 0}, {906, 0, 1, 3, 0},
+      {906, 0, 1, 4, 0}, {906, 0, 1, 5, 0}, {906, 0, 1, 6, 0}, {0, 0, 3, 0, 0},
+      {905, 0, 1, 6, 0}, {452, 0, 1, 5, 0}, {906, 0, 1, 4, 0},
+      {906, 0, 1, 3, 0}, {906, 0, 1, 2, 0}, {906, 0, 1, 1, 0},
+      {906, 0, 1, 2, 0}, {807, 0, 1, 6, 0}, {403, 0, 1, 5, 0},
+      {808, 0, 1, 4, 0}, {808, 0, 1, 3, 0}, {808, 0, 1, 2, 0},
+      {808, 0, 1, 1, 0}, {808, 0, 1, 2, 0}, {678, 0, 1, 6, 0},
+      {339, 0, 1, 5, 0}, {679, 0, 1, 4, 0}, {679, 0, 1, 3, 0},
+      {679, 0, 1, 2, 0}, {679, 0, 1, 1, 0}, {679, 0, 1, 2, 0},
+      {679, 0, 1, 3, 0}, {679, 0, 1, 4, 0}, {679, 0, 1, 5, 0},
+      {679, 0, 1, 6, 0}, {0, 0, 3, 0, 0}, {678, 0, 1, 6, 0}, {339, 0, 1, 5, 0},
+      {679, 0, 1, 4, 0}, {679, 0, 1, 3, 0}, {679, 0, 1, 2, 0},
+      {679, 0, 1, 1, 0}, {679, 0, 1, 2, 0}, {719, 0, 1, 6, 0},
+      {359, 0, 1, 5, 0}, {720, 0, 1, 4, 0}, {720, 0, 1, 3, 0},
+      {720, 0, 1, 2, 0}, {720, 0, 1, 1, 0}, {720, 0, 1, 2, 0}
+    };
   }
 
-  private static Track p1B15() {
-    Track t = new Track().withDefaults(V(3), D_V02).withDecay(SOSTENUTO);
-    t.withVolume(V(3));
-    t.addNotes(E5, 13, E5, 1, DS5, 1, D5, 1, CS5, 1, C5, 1, 
-        B4, 1, AS4, 1, A4, 1, GS4, 1, G4, 1, FS4, 1, 
-        F4, 1, E4, 2, E4, 1);
-    t.withVolume(V(2));
-    t.addNotes(E5, 13, E5, 1, DS5, 1, D5, 1, CS5, 1, C5, 1, 
-        B4, 1, AS4, 1, A4, 1, GS4, 1, G4, 1, FS4, 1, 
-        F4, 1, E4, 2, E4, 1);
-    t.withVolume(V(3));
-    t.addNotes(FS5, 13, FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, 
-        CS5, 1, C5, 1, B4, 1, AS4, 1, A4, 1, GS4, 1, 
-        G4, 1, FS4, 2, FS4, 1);
-    t.withVolume(V(2));
-    t.addNotes(FS5, 13, FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, 
-        CS5, 1, C5, 1, B4, 1, AS4, 1, A4, 1, GS4, 1, 
-        G4, 1, FS4, 2, FS4, 1);
-    return t;
+  private static int[][] p1Bar12() {
+    return new int[][] {
+      {678, 0, 1, 1, 3}, {640, -36, 2, 3, 3}, {570, -32, 2, 3, 3},
+      {508, -29, 2, 3, 3}, {452, -25, 2, 3, 3}, {403, -23, 2, 3, 3},
+      {359, -20, 2, 3, 3}, {320, -18, 2, 3, 3}, {285, -16, 2, 3, 3},
+      {254, -15, 2, 3, 3}, {226, -13, 2, 3, 3}, {201, -11, 2, 3, 3},
+      {180, -3, 5, 3, 3}, {171, 3, 6, 3, 3}, {183, -3, 6, 3, 3},
+      {171, 3, 6, 3, 3}, {183, -3, 6, 3, 3}, {171, 3, 6, 3, 3},
+      {183, -3, 6, 3, 3}, {171, 3, 6, 3, 3}, {183, -3, 6, 3, 3},
+      {171, 3, 6, 3, 3}, {183, -3, 6, 3, 3}, {171, 3, 6, 3, 3},
+      {183, -3, 6, 3, 3}, {171, 3, 6, 3, 3}, {183, -3, 6, 3, 3}
+    };
   }
 
-  private static Track p1B16() {
-    Track t = new Track().withDefaults(V(3), D_V03).withDecay(SOSTENUTO);
-    t.withVolume(V(1));
-    t.addNotes(GS4, 1);
-    t.withVolume(V(3));
-    t.addNotes(AS4, 1, C5, 1, D5, 1, E5, 1, FS5, 1, GS5, 7, 
-        GS5, 2, A5, 1, GS5, 4, G5, 3, GS5, 4, A5, 1, 
-        GS5, 4, G5, 3, GS5, 4, A5, 1, GS5, 4, G5, 3, 
-        GS5, 4, A5, 1, GS5, 4, G5, 3, GS5, 4, A5, 1, 
-        GS5, 4, G5, 3, GS5, 4, A5, 1, GS5, 4, G5, 3, 
-        GS5, 4, A5, 1, GS5, 4, G5, 3, GS5, 4, A5, 1, 
-        GS5, 4, G5, 3, GS5, 4, A5, 1);
-    return t;
+  private static int[][] p1Bar13() {
+    return new int[][] {
+      {171, 3, 6, 3, 3}, {183, -3, 6, 3, 3}, {171, 3, 6, 3, 3},
+      {183, -3, 6, 3, 3}, {171, 3, 6, 3, 3}, {183, -3, 6, 3, 3},
+      {171, 3, 6, 3, 3}, {183, -3, 6, 3, 3}, {171, 3, 6, 3, 3},
+      {183, -3, 2, 3, 3}, {170, 0, 1, 1, 3}, {170, 0, 12, 3, 3},
+      {167, -3, 3, 3, 3}, {164, 3, 6, 3, 3}, {176, -3, 6, 3, 3},
+      {164, 3, 6, 3, 3}, {176, -3, 6, 3, 3}, {164, 3, 6, 3, 3},
+      {176, -3, 6, 3, 3}, {164, 3, 4, 3, 3}
+    };
   }
 
-  private static Track p1B17() {
-    Track t = new Track().withDefaults(V(3), D_V03).withDecay(SOSTENUTO);
-    t.withVolume(V(3));
-    t.addNotes(GS5, 4, G5, 3, GS5, 4, A5, 1, GS5, 4, G5, 3, 
-        GS5, 4, A5, 1, GS5, 4, G5, 3, GS5, 4, A5, 1, 
-        GS5, 4, G5, 3, GS5, 4, A5, 1, GS5, 4, G5, 3, 
-        GS5, 1);
-    t.withVolume(V(1));
-    t.addNotes(FS5, 1);
-    t.withVolume(V(3));
-    t.addNotes(E5, 1, D5, 1, C5, 1, B4, 9, B4, 8, AS4, 1, 
-        B4, 11, AS4, 1, B4, 11, AS4, 1, B4, 10);
-    return t;
+  private static int[][] p1Bar14() {
+    return new int[][] {
+      {160, 0, 1, 1, 3}, {152, 0, 12, 3, 3}, {149, -3, 3, 3, 3},
+      {146, 3, 6, 3, 3}, {158, -3, 6, 3, 3}, {146, 3, 6, 3, 3},
+      {158, -3, 6, 3, 3}, {146, 3, 2, 3, 3}, {161, 0, 1, 1, 3},
+      {161, 0, 6, 3, 3}, {170, 0, 1, 1, 3}, {170, 0, 6, 3, 3},
+      {180, 0, 1, 1, 3}, {180, 0, 12, 3, 3}, {177, -3, 3, 3, 3},
+      {174, 3, 6, 3, 3}, {186, -3, 6, 3, 3}, {174, 3, 6, 3, 3},
+      {186, -3, 6, 3, 3}, {174, 3, 6, 3, 3}, {186, -3, 6, 3, 3},
+      {174, 3, 4, 3, 3}
+    };
   }
 
-  private static Track p1B18() {
-    Track t = new Track().withDefaults(V(3), D_V03).withDecay(SOSTENUTO);
-    t.withVolume(V(1));
-    t.addNotes(CS5, 1);
-    t.withVolume(V(3));
-    t.addNotes(CS5, 12, CS5, 8, C5, 1, CS5, 11, C5, 1, CS5, 8);
-    t.withVolume(V(1));
-    t.addNotes(DS5, 1);
-    t.withVolume(V(3));
-    t.addNotes(DS5, 6);
-    t.withVolume(V(1));
-    t.addNotes(E5, 1);
-    t.withVolume(V(3));
-    t.addNotes(E5, 6);
-    t.withVolume(V(1));
-    t.addNotes(DS5, 1);
-    t.withVolume(V(3));
-    t.addNotes(DS5, 12, DS5, 2, E5, 1, DS5, 5, D5, 1, DS5, 5, 
-        E5, 1, DS5, 5, D5, 1, DS5, 5, E5, 1, DS5, 5, 
-        D5, 1, DS5, 5, E5, 1, DS5, 4);
-    return t;
+  private static int[][] p1Bar15() {
+    return new int[][] {
+      {169, 0, 13, 3, 2}, {166, 14, 2, 3, 2}, {191, 11, 2, 3, 2},
+      {214, 13, 3, 3, 2}, {255, 15, 2, 3, 2}, {286, 17, 2, 3, 2},
+      {321, 19, 2, 3, 2}, {340, -3, 2, 3, 2}, {169, 0, 13, 2, 2},
+      {166, 14, 2, 2, 2}, {191, 11, 2, 2, 2}, {214, 13, 3, 2, 2},
+      {255, 15, 2, 2, 2}, {286, 17, 2, 2, 2}, {321, 19, 2, 2, 2},
+      {340, -3, 2, 2, 2}, {151, 0, 13, 3, 2}, {148, 13, 2, 3, 2},
+      {170, 10, 2, 3, 2}, {191, 11, 2, 3, 2}, {214, 13, 3, 3, 2},
+      {255, 15, 2, 3, 2}, {286, 17, 2, 3, 2}, {303, -3, 2, 3, 2},
+      {151, 0, 13, 2, 2}, {148, 13, 2, 2, 2}, {170, 10, 2, 2, 2},
+      {191, 11, 2, 2, 2}, {214, 13, 3, 2, 2}, {255, 15, 2, 2, 2},
+      {286, 17, 2, 2, 2}, {303, -3, 2, 2, 2}
+    };
   }
 
-  private static Track p1B19() {
-    Track t = new Track().withDefaults(V(3), D_V02).withDecay(SOSTENUTO);
-    t.withVolume(V(3));
-    t.addNotes(CS5, 13, CS5, 1, C5, 1, B4, 1, AS4, 1, A4, 1, 
-        GS4, 1, G4, 1, FS4, 1, F4, 1, E4, 1, DS4, 1, 
-        D4, 1, CS4, 2, CS4, 1);
-    t.withVolume(V(2));
-    t.addNotes(CS5, 13, CS5, 1, C5, 1, B4, 1, AS4, 1, A4, 1, 
-        GS4, 1, G4, 1, FS4, 1, F4, 1, E4, 1, DS4, 1, 
-        D4, 1, CS4, 2, CS4, 1);
-    t.withVolume(V(3));
-    t.addNotes(GS5, 13, GS5, 1, G5, 1, FS5, 1, F5, 1, E5, 1, 
-        DS5, 1, D5, 1, CS5, 1, C5, 1, B4, 1, AS4, 1, 
-        A4, 1, GS4, 2, GS4, 1);
-    t.withVolume(V(2));
-    t.addNotes(GS5, 13, GS5, 1, G5, 1, FS5, 1, F5, 1, E5, 1, 
-        DS5, 1, D5, 1, CS5, 1, C5, 1, B4, 1, AS4, 1, 
-        A4, 1, GS4, 2, GS4, 1);
-    return t;
+  private static int[][] p1Bar16() {
+    return new int[][] {
+      {269, 0, 1, 1, 3}, {239, -26, 2, 3, 3}, {190, -21, 2, 3, 3},
+      {151, -16, 2, 3, 3}, {135, 0, 6, 3, 3}, {133, -2, 3, 3, 3},
+      {131, 2, 6, 3, 3}, {139, -2, 6, 3, 3}, {131, 2, 6, 3, 3},
+      {139, -2, 6, 3, 3}, {131, 2, 6, 3, 3}, {139, -2, 6, 3, 3},
+      {131, 2, 6, 3, 3}, {139, -2, 6, 3, 3}, {131, 2, 6, 3, 3},
+      {139, -2, 6, 3, 3}, {131, 2, 6, 3, 3}, {139, -2, 6, 3, 3},
+      {131, 2, 6, 3, 3}, {139, -2, 6, 3, 3}, {131, 2, 6, 3, 3},
+      {139, -2, 6, 3, 3}
+    };
   }
 
-  private static Track p1B20() {
-    Track t = new Track().withDefaults(V(3), D_V03).withDecay(SOSTENUTO);
-    t.withVolume(V(3));
-    t.addNotes(CS6, 13, CS6, 1, C6, 1, B5, 1, AS5, 1, A5, 1, 
-        GS5, 1, G5, 1, FS5, 1);
-    t.withVolume(V(2));
-    t.addNotes(CS6, 13, CS6, 1, C6, 1, B5, 1, AS5, 1, A5, 1, 
-        GS5, 1, G5, 1, FS5, 1);
-    t.withVolume(V(3));
-    t.addNotes(B5, 13, B5, 1, AS5, 1, A5, 1, GS5, 1, G5, 1, 
-        FS5, 1, F5, 1, E5, 1);
-    t.withVolume(V(2));
-    t.addNotes(B5, 13, B5, 1, AS5, 1, A5, 1, GS5, 1, G5, 1, 
-        FS5, 1, F5, 1, E5, 1);
-    t.withVolume(V(3));
-    t.addNotes(GS5, 13, GS5, 1, G5, 1, FS5, 1, F5, 1, E5, 1, 
-        DS5, 1, D5, 1, CS5, 1);
-    t.withVolume(V(2));
-    t.addNotes(GS5, 7);
-    return t;
+  private static int[][] p1Bar17() {
+    return new int[][] {
+      {131, 2, 6, 3, 3}, {139, -2, 6, 3, 3}, {131, 2, 6, 3, 3},
+      {139, -2, 6, 3, 3}, {131, 2, 6, 3, 3}, {139, -2, 6, 3, 3},
+      {131, 2, 6, 3, 3}, {139, -2, 6, 3, 3}, {131, 2, 6, 3, 3},
+      {139, -2, 2, 3, 3}, {152, 0, 1, 1, 3}, {170, 21, 2, 3, 3},
+      {214, 12, 2, 3, 3}, {226, 0, 8, 3, 3}, {224, -2, 3, 3, 3},
+      {222, 2, 6, 3, 3}, {230, -2, 6, 3, 3}, {222, 2, 6, 3, 3},
+      {230, -2, 6, 3, 3}, {222, 2, 6, 3, 3}, {230, -2, 6, 3, 3},
+      {222, 2, 4, 3, 3}
+    };
   }
 
-  private static Track p1B21() {
-    Track t = new Track().withDefaults(V(3), D_V03).withDecay(SOSTENUTO);
-    t.withVolume(V(2));
-    t.addNotes(GS5, 6, GS5, 1, G5, 1, FS5, 1, F5, 1, E5, 1, 
-        DS5, 1, D5, 1, CS5, 1);
-    t.withVolume(V(3));
-    t.addNotes(FS5, 13, FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, 
-        CS5, 1, C5, 1, B4, 1);
-    t.withVolume(V(2));
-    t.addNotes(FS5, 13, FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, 
-        CS5, 1, C5, 1, B4, 1);
-    t.withVolume(V(3));
-    t.addNotes(E5, 13, E5, 1, DS5, 1, D5, 1, CS5, 1, C5, 1, 
-        B4, 1, AS4, 1, A4, 1);
-    t.withVolume(V(2));
-    t.addNotes(E5, 7);
-    t.withVolume(V(3));
-    t.addNotes(DS5, 13, DS5, 1, D5, 1, CS5, 1, C5, 1, B4, 1, 
-        AS4, 1, A4, 1, GS4, 1);
-    t.withVolume(V(2));
-    t.addNotes(DS5, 7);
-    return t;
+  private static int[][] p1Bar18() {
+    return new int[][] {
+      {202, 0, 1, 1, 3}, {202, 0, 12, 3, 3}, {200, -2, 3, 3, 3},
+      {198, 2, 6, 3, 3}, {206, -2, 6, 3, 3}, {198, 2, 6, 3, 3},
+      {206, -2, 6, 3, 3}, {198, 2, 2, 3, 3}, {180, 0, 1, 1, 3},
+      {180, 0, 6, 3, 3}, {170, 0, 1, 1, 3}, {170, 0, 6, 3, 3},
+      {179, 0, 1, 1, 3}, {179, 0, 12, 3, 3}, {177, -2, 3, 3, 3},
+      {175, 2, 6, 3, 3}, {183, -2, 6, 3, 3}, {175, 2, 6, 3, 3},
+      {183, -2, 6, 3, 3}, {175, 2, 6, 3, 3}, {183, -2, 6, 3, 3},
+      {175, 2, 4, 3, 3}
+    };
   }
 
-  private static Track p1B22() {
-    Track t = new Track().withDefaults(V(3), D_V03).withDecay(SOSTENUTO);
-    t.withVolume(V(3));
-    t.addNotes(CS5, 13, CS5, 1, C5, 1, B4, 1, AS4, 1, A4, 1, 
-        GS4, 1, G4, 1, FS4, 1);
-    t.withVolume(V(2));
-    t.addNotes(CS5, 13, CS5, 1, C5, 1, B4, 1, AS4, 1, A4, 1, 
-        GS4, 1, G4, 1, FS4, 1);
-    t.withVolume(V(3));
-    t.addNotes(B4, 13, B4, 1, AS4, 1, A4, 1, GS4, 1, G4, 1, 
-        FS4, 1, F4, 1, E4, 1);
-    t.withVolume(V(2));
-    t.addNotes(B4, 13, B4, 1, AS4, 1, A4, 1, GS4, 1, G4, 1, 
-        FS4, 1, F4, 1, E4, 1);
-    t.withVolume(V(3));
-    t.addNotes(GS4, 13, GS4, 1, G4, 1, FS4, 1, F4, 1, E4, 1, 
-        DS4, 1, D4, 1, CS4, 1);
-    t.withVolume(V(2));
-    t.addNotes(GS4, 7);
-    return t;
+  private static int[][] p1Bar19() {
+    return new int[][] {
+      {201, 0, 13, 3, 2}, {199, 15, 2, 3, 2}, {227, 13, 2, 3, 2},
+      {255, 15, 2, 3, 2}, {286, 17, 2, 3, 2}, {321, 19, 2, 3, 2},
+      {360, 21, 2, 3, 2}, {404, 0, 2, 3, 2}, {402, 0, 1, 3, 2},
+      {201, 0, 13, 2, 2}, {199, 15, 2, 2, 2}, {227, 13, 2, 2, 2},
+      {255, 15, 2, 2, 2}, {286, 17, 2, 2, 2}, {321, 19, 2, 2, 2},
+      {360, 21, 2, 2, 2}, {404, 0, 2, 2, 2}, {402, 0, 1, 2, 2},
+      {134, 0, 13, 3, 2}, {132, 11, 2, 3, 2}, {152, 9, 3, 3, 2},
+      {180, 11, 3, 3, 2}, {214, 13, 3, 3, 2}, {255, 15, 2, 3, 2},
+      {270, -2, 2, 3, 2}, {134, 0, 13, 2, 2}, {132, 11, 2, 2, 2},
+      {152, 9, 3, 2, 2}, {180, 11, 3, 2, 2}, {214, 13, 3, 2, 2},
+      {255, 15, 2, 2, 2}, {270, -2, 2, 2, 2}
+    };
   }
 
-  private static Track p1B23() {
-    Track t = new Track().withDefaults(V(3), D_V03).withDecay(SOSTENUTO);
-    t.withVolume(V(2));
-    t.addNotes(GS4, 6, GS4, 1, G4, 1, FS4, 1, F4, 1, E4, 1, 
-        DS4, 1, D4, 1, CS4, 1);
-    t.withVolume(V(3));
-    t.addNotes(FS4, 13, FS4, 1, F4, 1, E4, 1, DS4, 1, D4, 1, 
-        CS4, 1, C4, 1, B3, 1);
-    t.withVolume(V(2));
-    t.addNotes(FS4, 13, FS4, 1, F4, 1, E4, 1, DS4, 1, D4, 1, 
-        CS4, 1, C4, 1, B3, 1);
-    t.withVolume(V(3));
-    t.addNotes(GS4, 13, GS4, 1, G4, 1, FS4, 1, F4, 1, E4, 1, 
-        DS4, 1, D4, 1, CS4, 1);
-    t.withVolume(V(2));
-    t.addNotes(GS4, 7);
-    t.withVolume(V(3));
-    t.addNotes(CS5, 13, CS5, 1, C5, 1, B4, 1, AS4, 1, A4, 1, 
-        GS4, 1, G4, 1, FS4, 1);
-    t.withVolume(V(2));
-    t.addNotes(CS5, 7);
-    return t;
+  private static int[][] p1Bar20() {
+    return new int[][] {
+      {100, 0, 13, 3, 3}, {98, 9, 2, 3, 3}, {114, 6, 2, 3, 3},
+      {128, 7, 2, 3, 3}, {143, 9, 2, 3, 3}, {100, 0, 13, 2, 3},
+      {98, 9, 2, 2, 3}, {114, 6, 2, 2, 3}, {128, 7, 2, 2, 3}, {143, 9, 2, 2, 3},
+      {113, 0, 13, 3, 3}, {111, 9, 2, 3, 3}, {128, 7, 2, 3, 3},
+      {143, 9, 4, 3, 3}, {113, 0, 13, 2, 3}, {111, 9, 2, 2, 3},
+      {128, 7, 2, 2, 3}, {143, 9, 4, 2, 3}, {134, 0, 13, 3, 3},
+      {132, 11, 2, 3, 3}, {152, 9, 3, 3, 3}, {180, 11, 3, 3, 3},
+      {134, 0, 7, 2, 3}
+    };
   }
 
-  private static Track p1B24() {
-    Track t = new Track().withDefaults(V(3), D_V03).withDecay(SOSTENUTO);
-    t.withVolume(V(3));
-    t.addNotes(DS5, 13, DS5, 1, D5, 1, CS5, 1, C5, 1, B4, 1, 
-        AS4, 1, A4, 1, GS4, 1);
-    t.withVolume(V(2));
-    t.addNotes(DS5, 13, DS5, 1, D5, 1, CS5, 1, C5, 1, B4, 1, 
-        AS4, 1, A4, 1, GS4, 1);
-    t.withVolume(V(3));
-    t.addNotes(E5, 13, E5, 1, DS5, 1, D5, 1, CS5, 1, C5, 1, 
-        B4, 1, AS4, 1, A4, 1);
-    t.withVolume(V(2));
-    t.addNotes(E5, 13, E5, 1, DS5, 1, D5, 1, CS5, 1, C5, 1, 
-        B4, 1, AS4, 1, A4, 1);
-    t.withVolume(V(3));
-    t.addNotes(FS5, 13, FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, 
-        CS5, 1, C5, 1, B4, 1);
-    t.withVolume(V(2));
-    t.addNotes(FS5, 7);
-    return t;
+  private static int[][] p1Bar21() {
+    return new int[][] {
+      {134, 0, 6, 2, 3}, {132, 11, 2, 2, 3}, {152, 9, 3, 2, 3},
+      {180, 11, 3, 2, 3}, {151, 0, 13, 3, 3}, {149, 12, 2, 3, 3},
+      {170, 10, 2, 3, 3}, {191, 11, 2, 3, 3}, {214, 13, 2, 3, 3},
+      {151, 0, 13, 2, 3}, {149, 12, 2, 2, 3}, {170, 10, 2, 2, 3},
+      {191, 11, 2, 2, 3}, {214, 13, 2, 2, 3}, {169, 0, 13, 3, 3},
+      {167, 13, 2, 3, 3}, {191, 11, 2, 3, 3}, {214, 13, 3, 3, 3},
+      {255, 0, 1, 3, 3}, {169, 0, 7, 2, 3}, {179, 0, 13, 3, 3},
+      {177, 14, 2, 3, 3}, {202, 12, 2, 3, 3}, {227, 13, 2, 3, 3},
+      {255, 15, 2, 3, 3}, {179, 0, 7, 2, 3}
+    };
   }
 
-  private static Track p1B25() {
-    Track t = new Track().withDefaults(V(3), D_V03).withDecay(SOSTENUTO);
-    t.withVolume(V(2));
-    t.addNotes(FS5, 6, FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, 
-        CS5, 1, C5, 1, B4, 1);
-    t.withVolume(V(3));
-    t.addNotes(E5, 13, E5, 1, DS5, 1, D5, 1, CS5, 1, C5, 1, 
-        B4, 1, AS4, 1, A4, 1);
-    t.withVolume(V(2));
-    t.addNotes(E5, 13, E5, 1, DS5, 1, D5, 1, CS5, 1, C5, 1, 
-        B4, 1, AS4, 1, A4, 1);
-    t.withVolume(V(3));
-    t.addNotes(DS5, 13, DS5, 1, D5, 1, CS5, 1, C5, 1, B4, 1, 
-        AS4, 1, A4, 1, GS4, 1);
-    t.withVolume(V(2));
-    t.addNotes(DS5, 7);
-    t.withVolume(V(3));
-    t.addNotes(E5, 13, E5, 1, DS5, 1, D5, 1, CS5, 1, C5, 1, 
-        B4, 1, AS4, 1, A4, 1);
-    t.withVolume(V(2));
-    t.addNotes(E5, 7);
-    return t;
+  private static int[][] p1Bar22() {
+    return new int[][] {
+      {201, 0, 13, 3, 3}, {199, 15, 2, 3, 3}, {227, 13, 2, 3, 3},
+      {255, 15, 2, 3, 3}, {286, 17, 2, 3, 3}, {201, 0, 13, 2, 3},
+      {199, 15, 2, 2, 3}, {227, 13, 2, 2, 3}, {255, 15, 2, 2, 3},
+      {286, 17, 2, 2, 3}, {227, 0, 13, 3, 3}, {225, 15, 4, 3, 3},
+      {286, 17, 2, 3, 3}, {321, 19, 2, 3, 3}, {227, 0, 13, 2, 3},
+      {225, 15, 4, 2, 3}, {286, 17, 2, 2, 3}, {321, 19, 2, 2, 3},
+      {270, 0, 13, 3, 3}, {268, 18, 2, 3, 3}, {303, 18, 2, 3, 3},
+      {340, 20, 2, 3, 3}, {381, 23, 2, 3, 3}, {270, 0, 7, 2, 3}
+    };
   }
 
-  private static Track p1B26() {
-    Track t = new Track().withDefaults(V(3), D_V03).withDecay(SOSTENUTO);
-    t.withVolume(V(3));
-    t.addNotes(CS5, 13, CS5, 1, C5, 1, B4, 1, AS4, 1, A4, 1, 
-        GS4, 1, G4, 1, FS4, 1);
-    t.withVolume(V(2));
-    t.addNotes(CS5, 7);
-    t.withVolume(V(3));
-    t.addNotes(B4, 13, B4, 1, AS4, 1, A4, 1, GS4, 1, G4, 1, 
-        FS4, 1, F4, 1, E4, 1);
-    t.withVolume(V(2));
-    t.addNotes(B4, 7);
-    t.withVolume(V(3));
-    t.addNotes(CS5, 13, CS5, 1, C5, 1, B4, 1, AS4, 1, A4, 1, 
-        GS4, 1, G4, 1, FS4, 1);
-    t.withVolume(V(2));
-    t.addNotes(CS5, 7);
-    t.withVolume(V(3));
-    t.addNotes(DS5, 13, DS5, 1, D5, 1, CS5, 1, C5, 1, B4, 1, 
-        AS4, 1, A4, 1, GS4, 1);
-    t.withVolume(V(2));
-    t.addNotes(DS5, 7);
-    return t;
+  private static int[][] p1Bar23() {
+    return new int[][] {
+      {270, 0, 6, 2, 3}, {268, 18, 2, 2, 3}, {303, 18, 2, 2, 3},
+      {340, 20, 2, 2, 3}, {381, 23, 2, 2, 3}, {303, 0, 13, 3, 3},
+      {301, 20, 2, 3, 3}, {340, 20, 2, 3, 3}, {381, 23, 2, 3, 3},
+      {428, 25, 2, 3, 3}, {303, 0, 13, 2, 3}, {301, 20, 2, 2, 3},
+      {340, 20, 2, 2, 3}, {381, 23, 2, 2, 3}, {428, 25, 2, 2, 3},
+      {270, 0, 13, 3, 3}, {268, 18, 2, 3, 3}, {303, 18, 2, 3, 3},
+      {340, 20, 2, 3, 3}, {381, 23, 2, 3, 3}, {270, 0, 7, 2, 3},
+      {201, 0, 13, 3, 3}, {199, 15, 2, 3, 3}, {227, 13, 2, 3, 3},
+      {255, 15, 2, 3, 3}, {286, 17, 2, 3, 3}, {201, 0, 7, 2, 3}
+    };
   }
 
-  private static Track p1B27() {
-    Track t = new Track().withDefaults(V(3), D_V03).withDecay(SOSTENUTO);
-    t.withVolume(V(3));
-    t.addNotes(E5, 13, E5, 1, DS5, 1, D5, 1, CS5, 1, C5, 1, 
-        B4, 1, AS4, 1, A4, 1);
-    t.withVolume(V(2));
-    t.addNotes(E5, 7);
-    t.withVolume(V(3));
-    t.addNotes(FS5, 13, FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, 
-        CS5, 1, C5, 1, B4, 1);
-    t.withVolume(V(2));
-    t.addNotes(FS5, 7);
-    t.withVolume(V(3));
-    t.addNotes(GS5, 13, GS5, 1, G5, 1, FS5, 1, F5, 1, E5, 1, 
-        DS5, 1, D5, 1, CS5, 1);
-    t.withVolume(V(2));
-    t.addNotes(GS5, 7);
-    t.withVolume(V(3));
-    t.addNotes(B5, 13, B5, 1, AS5, 1, A5, 1, GS5, 1, G5, 1, 
-        FS5, 1, F5, 1, E5, 1);
-    t.withVolume(V(2));
-    t.addNotes(B5, 7);
-    return t;
+  private static int[][] p1Bar24() {
+    return new int[][] {
+      {179, 0, 13, 3, 3}, {177, 14, 2, 3, 3}, {202, 12, 2, 3, 3},
+      {227, 13, 2, 3, 3}, {255, 15, 2, 3, 3}, {179, 0, 13, 2, 3},
+      {177, 14, 2, 2, 3}, {202, 12, 2, 2, 3}, {227, 13, 2, 2, 3},
+      {255, 15, 2, 2, 3}, {169, 0, 13, 3, 3}, {167, 13, 2, 3, 3},
+      {191, 11, 2, 3, 3}, {214, 13, 3, 3, 3}, {255, 0, 1, 3, 3},
+      {169, 0, 13, 2, 3}, {167, 13, 2, 2, 3}, {191, 11, 2, 2, 3},
+      {214, 13, 3, 2, 3}, {255, 0, 1, 2, 3}, {151, 0, 13, 3, 3},
+      {149, 12, 2, 3, 3}, {170, 10, 2, 3, 3}, {191, 11, 2, 3, 3},
+      {214, 13, 2, 3, 3}, {151, 0, 7, 2, 3}
+    };
   }
 
-  private static Track p1B28() {
-    Track t = new Track().withDefaults(V(3), D_V00).withDecay(SOSTENUTO);
-    t.withVolume(V(3));
-    t.addNotes(CS6, 13, C6, 2, B5, 1, AS5, 1, A5, 1, GS5, 1, 
-        G5, 1, FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, 
-        CS5, 2, CS5, 1, C5, 3, B4, 3, AS4, 3, A4, 4, 
-        GS4, 1, B5, 13, AS5, 2, A5, 1, GS5, 1, G5, 1, 
-        FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, CS5, 1, 
-        C5, 1, B4, 2, B4, 1, AS4, 3, A4, 4, GS4, 4, 
-        G4, 3, CS6, 13, C6, 2, B5, 1, AS5, 1, A5, 1, 
-        GS5, 1, G5, 1, FS5, 1, F5, 1, E5, 1, DS5, 1, 
-        D5, 1, CS5, 2, CS5, 1);
-    return t;
+  private static int[][] p1Bar25() {
+    return new int[][] {
+      {151, 0, 6, 2, 3}, {149, 12, 2, 2, 3}, {170, 10, 2, 2, 3},
+      {191, 11, 2, 2, 3}, {214, 13, 2, 2, 3}, {169, 0, 13, 3, 3},
+      {167, 13, 2, 3, 3}, {191, 11, 2, 3, 3}, {214, 13, 3, 3, 3},
+      {255, 0, 1, 3, 3}, {169, 0, 13, 2, 3}, {167, 13, 2, 2, 3},
+      {191, 11, 2, 2, 3}, {214, 13, 3, 2, 3}, {255, 0, 1, 2, 3},
+      {179, 0, 13, 3, 3}, {177, 14, 2, 3, 3}, {202, 12, 2, 3, 3},
+      {227, 13, 2, 3, 3}, {255, 15, 2, 3, 3}, {179, 0, 7, 2, 3},
+      {169, 0, 13, 3, 3}, {167, 13, 2, 3, 3}, {191, 11, 2, 3, 3},
+      {214, 13, 3, 3, 3}, {255, 0, 1, 3, 3}, {169, 0, 7, 2, 3}
+    };
   }
 
-  private static Track p1B29() {
-    Track t = new Track().withDefaults(V(3), D_V00).withDecay(SOSTENUTO);
-    t.withVolume(V(3));
-    t.addNotes(C5, 3, B4, 3, AS4, 3, A4, 4, GS4, 1, DS6, 13, 
-        D6, 2, CS6, 1, C6, 1, B5, 1, AS5, 1, A5, 1, 
-        GS5, 1, G5, 1, FS5, 1, F5, 1, E5, 1, DS5, 2, 
-        D5, 3, CS5, 3, C5, 3, B4, 3, AS4, 3, E6, 13, 
-        DS6, 2, D6, 1, CS6, 1, C6, 1, B5, 1, AS5, 1, 
-        A5, 1, GS5, 1, G5, 1, FS5, 1, F5, 1, E5, 2, 
-        DS5, 1, DS6, 13, D6, 2, CS6, 1, C6, 1, B5, 1, 
-        AS5, 1, A5, 1, GS5, 1, G5, 1, FS5, 1, F5, 1, 
-        E5, 1, DS5, 2, D5, 1);
-    return t;
+  private static int[][] p1Bar26() {
+    return new int[][] {
+      {201, 0, 13, 3, 3}, {199, 15, 2, 3, 3}, {227, 13, 2, 3, 3},
+      {255, 15, 2, 3, 3}, {286, 17, 2, 3, 3}, {201, 0, 7, 2, 3},
+      {227, 0, 13, 3, 3}, {225, 15, 4, 3, 3}, {286, 17, 2, 3, 3},
+      {321, 19, 2, 3, 3}, {227, 0, 7, 2, 3}, {201, 0, 13, 3, 3},
+      {199, 15, 2, 3, 3}, {227, 13, 2, 3, 3}, {255, 15, 2, 3, 3},
+      {286, 17, 2, 3, 3}, {201, 0, 7, 2, 3}, {179, 0, 13, 3, 3},
+      {177, 14, 2, 3, 3}, {202, 12, 2, 3, 3}, {227, 13, 2, 3, 3},
+      {255, 15, 2, 3, 3}, {179, 0, 7, 2, 3}
+    };
   }
 
-  private static Track p1B30() {
-    Track t = new Track().withDefaults(V(3), D_V00).withDecay(SOSTENUTO);
-    t.withVolume(V(3));
-    t.addNotes(CS6, 13, C6, 2, B5, 1, AS5, 1, A5, 1, GS5, 1, 
-        G5, 1, FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, 
-        CS5, 2, CS5, 1, C5, 3, B4, 3, AS4, 3, A4, 4, 
-        GS4, 1, B5, 13, AS5, 2, A5, 1, GS5, 1, G5, 1, 
-        FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, CS5, 1, 
-        C5, 1, B4, 2, B4, 1, AS4, 3, A4, 4, GS4, 4, 
-        G4, 3, CS6, 13, C6, 2, B5, 1, AS5, 1, A5, 1, 
-        GS5, 1, G5, 1, FS5, 1, F5, 1, E5, 1, DS5, 1, 
-        D5, 1, CS5, 2, CS5, 1);
-    return t;
+  private static int[][] p1Bar27() {
+    return new int[][] {
+      {169, 0, 13, 3, 3}, {167, 13, 2, 3, 3}, {191, 11, 2, 3, 3},
+      {214, 13, 3, 3, 3}, {255, 0, 1, 3, 3}, {169, 0, 7, 2, 3},
+      {151, 0, 13, 3, 3}, {149, 12, 2, 3, 3}, {170, 10, 2, 3, 3},
+      {191, 11, 2, 3, 3}, {214, 13, 2, 3, 3}, {151, 0, 7, 2, 3},
+      {134, 0, 13, 3, 3}, {132, 11, 2, 3, 3}, {152, 9, 3, 3, 3},
+      {180, 11, 3, 3, 3}, {134, 0, 7, 2, 3}, {113, 0, 13, 3, 3},
+      {111, 9, 2, 3, 3}, {128, 7, 2, 3, 3}, {143, 9, 4, 3, 3},
+      {113, 0, 7, 2, 3}
+    };
   }
 
-  private static Track p1B31() {
-    Track t = new Track().withDefaults(V(3), D_V00).withDecay(SOSTENUTO);
-    t.withVolume(V(3));
-    t.addNotes(C5, 3, B4, 3, AS4, 3, A4, 4, GS4, 1, DS6, 13, 
-        D6, 2, CS6, 1, C6, 1, B5, 1, AS5, 1, A5, 1, 
-        GS5, 1, G5, 1, FS5, 1, F5, 1, E5, 1, DS5, 2, 
-        D5, 3, CS5, 3, C5, 3, B4, 3, AS4, 3, E6, 13, 
-        DS6, 2, D6, 1, CS6, 1, C6, 1, B5, 1, AS5, 1, 
-        A5, 1, GS5, 1, G5, 1, FS5, 1, F5, 1, E5, 2, 
-        DS5, 1, DS6, 13, D6, 2, CS6, 1, C6, 1, B5, 1, 
-        AS5, 1, A5, 1, GS5, 1, G5, 1, FS5, 1, F5, 1, 
-        E5, 1, DS5, 2, D5, 1);
-    return t;
+  private static int[][] p1Bar28() {
+    return new int[][] {
+      {100, 0, 13, 3, 0}, {104, 3, 2, 3, 0}, {114, 6, 2, 3, 0},
+      {128, 7, 2, 3, 0}, {143, 9, 4, 3, 0}, {180, 11, 3, 3, 0},
+      {202, 4, 16, 3, 0}, {113, 0, 13, 3, 0}, {117, 3, 2, 3, 0},
+      {128, 7, 2, 3, 0}, {143, 9, 4, 3, 0}, {180, 11, 3, 3, 0},
+      {214, 13, 2, 3, 0}, {227, 4, 16, 3, 0}, {100, 0, 13, 3, 0},
+      {104, 3, 2, 3, 0}, {114, 6, 2, 3, 0}, {128, 7, 2, 3, 0},
+      {143, 9, 4, 3, 0}, {180, 11, 3, 3, 0}, {202, 4, 2, 3, 0}
+    };
   }
 
-  // Bars 32-35: the duty dialogue  P1 and P2 trade the same phrase with
-  // the timbre register (V02/V03/V00) choreographed mid-bar.
-  private static Track p1Echo() {
-    Track t = new Track().withDefaults(V(3), D_V02).withDecay(SOSTENUTO);
-    t.withDuty(D_V02);
-    t.withVolume(V(3));
-    t.addNotes(CS6, 13, C6, 2, B5, 1, AS5, 1, A5, 1, GS5, 1, 
-        G5, 1, FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, 
-        CS5, 2, CS5, 1, C5, 3, B4, 3, AS4, 3, A4, 4, 
-        GS4, 1, B5, 13, AS5, 2, A5, 1, GS5, 1, G5, 1, 
-        FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, CS5, 1, 
-        C5, 1, B4, 2, B4, 1, AS4, 3, A4, 4, GS4, 4, 
-        G4, 3);
-    t.withDuty(D_V03);
-    t.withVolume(V(3));
-    t.addNotes(CS6, 13, C6, 2, B5, 1, AS5, 1, A5, 1, GS5, 1, 
-        G5, 1, FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, 
-        CS5, 2, CS5, 1, C5, 3, B4, 3, AS4, 3, A4, 4, 
-        GS4, 1, DS6, 13, D6, 2, CS6, 1, C6, 1, B5, 1, 
-        AS5, 1, A5, 1, GS5, 1, G5, 1, FS5, 1, F5, 1, 
-        E5, 1, DS5, 2, D5, 3, CS5, 3, C5, 3, B4, 3, 
-        AS4, 3);
-    t.withDuty(D_V00);
-    t.withVolume(V(3));
-    t.addNotes(E6, 13, DS6, 2, D6, 1, CS6, 1, C6, 1, B5, 1, 
-        AS5, 1, A5, 1, GS5, 1, G5, 1, FS5, 1, F5, 1, 
-        E5, 2, DS5, 1);
-    t.withDuty(D_V03);
-    t.withVolume(V(3));
-    t.addNotes(DS6, 13, D6, 2, CS6, 1, C6, 1, B5, 1, AS5, 1, 
-        A5, 1, GS5, 1, G5, 1, FS5, 1, F5, 1, E5, 1, 
-        DS5, 2, D5, 1);
-    t.withDuty(D_V02);
-    t.withVolume(V(3));
-    t.addNotes(CS6, 13, C6, 2, B5, 1, AS5, 1, A5, 1, GS5, 1, 
-        G5, 1, FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, 
-        CS5, 2, CS5, 1, C5, 3, B4, 3, AS4, 3, A4, 4, 
-        GS4, 1, B5, 13, AS5, 2, A5, 1, GS5, 1, G5, 1, 
-        FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, CS5, 1, 
-        C5, 1, B4, 2, B4, 1, AS4, 3, A4, 4, GS4, 4, 
-        G4, 3);
-    t.withDuty(D_V03);
-    t.withVolume(V(3));
-    t.addNotes(CS6, 13, C6, 2, B5, 1, AS5, 1, A5, 1, GS5, 1, 
-        G5, 1, FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, 
-        CS5, 2, CS5, 1, C5, 3, B4, 3, AS4, 3, A4, 4, 
-        GS4, 1, DS6, 13, D6, 2, CS6, 1, C6, 1, B5, 1, 
-        AS5, 1, A5, 1, GS5, 1, G5, 1, FS5, 1, F5, 1, 
-        E5, 1, DS5, 2, D5, 3, CS5, 3, C5, 3, B4, 3, 
-        AS4, 3);
-    t.withDuty(D_V00);
-    t.withVolume(V(3));
-    t.addNotes(E6, 13, DS6, 2, D6, 1, CS6, 1, C6, 1, B5, 1, 
-        AS5, 1, A5, 1, GS5, 1, G5, 1, FS5, 1, F5, 1, 
-        E5, 2, DS5, 1);
-    t.withDuty(D_V03);
-    t.withVolume(V(3));
-    t.addNotes(DS6, 13, D6, 2, CS6, 1, C6, 1, B5, 1, AS5, 1, 
-        A5, 1, GS5, 1, G5, 1, FS5, 1, F5, 1, E5, 1, 
-        DS5, 2, D5, 1);
-    return t;
+  private static int[][] p1Bar29() {
+    return new int[][] {
+      {210, 4, 14, 3, 0}, {89, 0, 13, 3, 0}, {93, 3, 2, 3, 0},
+      {101, 6, 2, 3, 0}, {114, 6, 2, 3, 0}, {128, 7, 2, 3, 0},
+      {143, 9, 4, 3, 0}, {180, 0, 2, 3, 0}, {184, 4, 15, 3, 0},
+      {84, 0, 13, 3, 0}, {88, 2, 2, 3, 0}, {96, 5, 2, 3, 0}, {107, 7, 2, 3, 0},
+      {120, 8, 2, 3, 0}, {135, 8, 2, 3, 0}, {152, 9, 3, 3, 0},
+      {170, 4, 2, 3, 0}, {89, 0, 13, 3, 0}, {93, 3, 2, 3, 0}, {101, 6, 2, 3, 0},
+      {114, 6, 2, 3, 0}, {128, 7, 2, 3, 0}, {143, 9, 4, 3, 0},
+      {180, 0, 2, 3, 0}, {184, 0, 1, 3, 0}
+    };
   }
 
-  private static Track p1Comedown() {
-    Track t = new Track().withDefaults(V(3), D_V02).withDecay(SOSTENUTO);
-    t.addSegs(V_STEP, new int[][] {
-      {CS3, 4, 3}, {CS3, 1, 2}, {CS3, 1, 1}, {R, 1, 0}, {B2, 4, 3}, {B2, 1, 2},
-      {B2, 1, 1}, {R, 1, 0}, {CS3, 4, 3}, {CS3, 1, 2}, {CS3, 1, 1}, {R, 1, 0},
-      {E3, 4, 3}, {E3, 1, 2}, {E3, 1, 1}, {R, 1, 0}, {FS3, 4, 3}, {FS3, 1, 2},
-      {FS3, 1, 1}, {R, 1, 0}, {GS3, 4, 3}, {GS3, 1, 2}, {GS3, 1, 1}, {R, 1, 0},
-      {B3, 4, 3}, {B3, 1, 2}, {B3, 1, 1}, {R, 1, 0}, {CS4, 4, 3}, {CS4, 1, 2},
-      {CS4, 1, 1}, {R, 1, 0}, {E4, 4, 3}, {E4, 1, 2}, {E4, 1, 1}, {R, 1, 0},
-      {B3, 4, 3}, {B3, 1, 2}, {B3, 1, 1}, {R, 1, 0}, {AS3, 4, 3}, {AS3, 1, 2},
-      {AS3, 1, 1}, {R, 1, 0}, {CS4, 4, 3}, {CS4, 1, 2}, {CS4, 1, 1}, {R, 1, 0},
-      {GS3, 4, 3}, {GS3, 1, 2}, {GS3, 1, 1}, {R, 1, 0}, {E3, 4, 3}, {E3, 1, 2},
-      {E3, 1, 1}, {R, 1, 0}, {DS3, 4, 3}, {DS3, 1, 2}, {DS3, 1, 1}, {R, 1, 0},
-      {FS3, 4, 3}, {FS3, 1, 2}, {FS3, 1, 1}, {R, 1, 0}, {CS3, 4, 3}, {CS3, 1, 2},
-      {CS3, 1, 1}, {R, 1, 0}, {B2, 4, 3}, {B2, 1, 2}, {B2, 1, 1}, {R, 1, 0},
-      {CS3, 4, 3}, {CS3, 1, 2}, {CS3, 1, 1}, {R, 1, 0}, {E3, 4, 3}, {E3, 1, 2},
-      {E3, 1, 1}, {R, 1, 0}, {FS3, 4, 3}, {FS3, 1, 2}, {FS3, 1, 1}, {R, 1, 0},
-      {GS3, 4, 3}, {GS3, 1, 2}, {GS3, 1, 1}, {R, 1, 0}, {B3, 4, 3}, {B3, 1, 2},
-      {B3, 1, 1}, {R, 1, 0}, {CS4, 4, 3}, {CS4, 1, 2}, {CS4, 1, 1}, {R, 1, 0},
-      {E4, 4, 3}, {E4, 1, 2}, {E4, 1, 1}, {R, 1, 0}, {B3, 4, 3}, {B3, 1, 2},
-      {B3, 1, 1}, {R, 1, 0}, {AS3, 4, 3}, {AS3, 1, 2}, {AS3, 1, 1}, {R, 1, 0},
-      {CS4, 4, 3}, {CS4, 1, 2}, {CS4, 1, 1}, {R, 1, 0}, {GS3, 4, 3}, {GS3, 1, 2},
-      {GS3, 1, 1}, {R, 1, 0}, {E3, 4, 3}, {E3, 1, 2}, {E3, 1, 1}, {R, 1, 0},
-      {DS3, 4, 3}, {DS3, 1, 2}, {DS3, 1, 1}, {R, 1, 0}, {FS3, 4, 3}, {FS3, 1, 2},
-      {FS3, 1, 1}, {R, 1, 0}
-    });
-    return t;
+  private static int[][] p1Bar32() {
+    return new int[][] {
+      {100, 0, 13, 3, 2}, {104, 3, 2, 3, 2}, {114, 6, 2, 3, 2},
+      {128, 7, 2, 3, 2}, {143, 9, 4, 3, 2}, {180, 11, 3, 3, 2},
+      {202, 4, 16, 3, 2}, {113, 0, 13, 3, 2}, {117, 3, 2, 3, 2},
+      {128, 7, 2, 3, 2}, {143, 9, 4, 3, 2}, {180, 11, 3, 3, 2},
+      {214, 13, 2, 3, 2}, {227, 4, 16, 3, 2}, {100, 0, 13, 3, 3},
+      {104, 3, 2, 3, 3}, {114, 6, 2, 3, 3}, {128, 7, 2, 3, 3},
+      {143, 9, 4, 3, 3}, {180, 11, 3, 3, 3}, {202, 4, 2, 3, 3}
+    };
   }
 
-  // Bars 38-47: one vamp bar, hammered ten times under the outro washes.
-  private static Track p1Vamp() {
-    Track t = new Track().withDefaults(V(3), D_V02).withDecay(SOSTENUTO);
-    t.addSegs(V_STEP, new int[][] {
-      {CS3, 1, 3}, {GS4, 1, 3}, {CS3, 2, 3}, {CS3, 1, 2}, {CS3, 1, 1}, {R, 1, 0},
-      {B2, 1, 3}, {FS4, 1, 3}, {B2, 2, 3}, {B2, 1, 2}, {B2, 1, 1}, {R, 1, 0},
-      {CS3, 1, 3}, {GS4, 1, 3}, {CS3, 2, 3}, {CS3, 1, 2}, {CS3, 1, 1}, {R, 1, 0},
-      {E3, 1, 3}, {B4, 1, 3}, {E3, 2, 3}, {E3, 1, 2}, {E3, 1, 1}, {R, 1, 0},
-      {FS3, 1, 3}, {CS5, 1, 3}, {FS3, 2, 3}, {FS3, 1, 2}, {FS3, 1, 1}, {R, 1, 0},
-      {GS3, 1, 3}, {DS5, 1, 3}, {GS3, 2, 3}, {GS3, 1, 2}, {GS3, 1, 1}, {R, 1, 0},
-      {B3, 1, 3}, {FS5, 1, 3}, {B3, 2, 3}, {B3, 1, 2}, {B3, 1, 1}, {R, 1, 0},
-      {CS4, 1, 3}, {GS5, 1, 3}, {CS4, 2, 3}, {CS4, 1, 2}, {CS4, 1, 1}, {R, 1, 0},
-      {E4, 1, 3}, {B5, 1, 3}, {E4, 2, 3}, {E4, 1, 2}, {E4, 1, 1}, {R, 1, 0},
-      {B3, 1, 3}, {FS5, 1, 3}, {B3, 2, 3}, {B3, 1, 2}, {B3, 1, 1}, {R, 1, 0},
-      {AS3, 1, 3}, {F5, 1, 3}, {AS3, 2, 3}, {AS3, 1, 2}, {AS3, 1, 1}, {R, 1, 0},
-      {CS4, 1, 3}, {GS5, 1, 3}, {CS4, 2, 3}, {CS4, 1, 2}, {CS4, 1, 1}, {R, 1, 0},
-      {GS3, 1, 3}, {DS5, 1, 3}, {GS3, 2, 3}, {GS3, 1, 2}, {GS3, 1, 1}, {R, 1, 0},
-      {E3, 1, 3}, {B4, 1, 3}, {E3, 2, 3}, {E3, 1, 2}, {E3, 1, 1}, {R, 1, 0},
-      {DS3, 1, 3}, {AS4, 1, 3}, {DS3, 2, 3}, {DS3, 1, 2}, {DS3, 1, 1}, {R, 1, 0},
-      {FS3, 1, 3}, {CS5, 1, 3}, {FS3, 2, 3}, {FS3, 1, 2}, {FS3, 1, 1}, {R, 1, 0}
-    });
-    return t;
+  private static int[][] p1Bar33() {
+    return new int[][] {
+      {210, 4, 14, 3, 3}, {89, 0, 13, 3, 3}, {93, 3, 2, 3, 3},
+      {101, 6, 2, 3, 3}, {114, 6, 2, 3, 3}, {128, 7, 2, 3, 3},
+      {143, 9, 4, 3, 3}, {180, 0, 2, 3, 3}, {184, 4, 15, 3, 3},
+      {84, 0, 13, 3, 0}, {88, 2, 2, 3, 0}, {96, 5, 2, 3, 0}, {107, 7, 2, 3, 0},
+      {120, 8, 2, 3, 0}, {135, 8, 2, 3, 0}, {152, 9, 3, 3, 0},
+      {170, 4, 2, 3, 0}, {89, 0, 13, 3, 3}, {93, 3, 2, 3, 3}, {101, 6, 2, 3, 3},
+      {114, 6, 2, 3, 3}, {128, 7, 2, 3, 3}, {143, 9, 4, 3, 3},
+      {180, 0, 2, 3, 3}, {184, 0, 1, 3, 3}
+    };
+  }
+
+  private static int[][] p1Bar36() {
+    return new int[][] {
+      {807, 0, 4, 3, 2}, {807, 0, 1, 2, 2}, {807, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {905, 0, 4, 3, 2}, {905, 0, 1, 2, 2}, {905, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {807, 0, 4, 3, 2}, {807, 0, 1, 2, 2}, {807, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {678, 0, 4, 3, 2}, {678, 0, 1, 2, 2}, {678, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {604, 0, 4, 3, 2}, {604, 0, 1, 2, 2}, {604, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {538, 0, 4, 3, 2}, {538, 0, 1, 2, 2}, {538, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {452, 0, 4, 3, 2}, {452, 0, 1, 2, 2}, {452, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {403, 0, 4, 3, 2}, {403, 0, 1, 2, 2}, {403, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {339, 0, 4, 3, 2}, {339, 0, 1, 2, 2}, {339, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {452, 0, 4, 3, 2}, {452, 0, 1, 2, 2}, {452, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {479, 0, 4, 3, 2}, {479, 0, 1, 2, 2}, {479, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {403, 0, 4, 3, 2}, {403, 0, 1, 2, 2}, {403, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {538, 0, 4, 3, 2}, {538, 0, 1, 2, 2}, {538, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {678, 0, 4, 3, 2}, {678, 0, 1, 2, 2}, {678, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {719, 0, 4, 3, 2}, {719, 0, 1, 2, 2}, {719, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {604, 0, 4, 3, 2}, {604, 0, 1, 2, 2}, {604, 0, 1, 1, 2}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p1Bar38() {
+    return new int[][] {
+      {807, 0, 1, 3, 2}, {269, 0, 1, 3, 2}, {808, 0, 2, 3, 2},
+      {808, 0, 1, 2, 2}, {808, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {905, 0, 1, 3, 2},
+      {302, 0, 1, 3, 2}, {906, 0, 2, 3, 2}, {906, 0, 1, 2, 2},
+      {906, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {807, 0, 1, 3, 2}, {269, 0, 1, 3, 2},
+      {808, 0, 2, 3, 2}, {808, 0, 1, 2, 2}, {808, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {678, 0, 1, 3, 2}, {226, 0, 1, 3, 2}, {679, 0, 2, 3, 2},
+      {679, 0, 1, 2, 2}, {679, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {604, 0, 1, 3, 2},
+      {201, 0, 1, 3, 2}, {605, 0, 2, 3, 2}, {605, 0, 1, 2, 2},
+      {605, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {538, 0, 1, 3, 2}, {179, 0, 1, 3, 2},
+      {539, 0, 2, 3, 2}, {539, 0, 1, 2, 2}, {539, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {452, 0, 1, 3, 2}, {151, 0, 1, 3, 2}, {453, 0, 2, 3, 2},
+      {453, 0, 1, 2, 2}, {453, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {403, 0, 1, 3, 2},
+      {134, 0, 1, 3, 2}, {404, 0, 2, 3, 2}, {404, 0, 1, 2, 2},
+      {404, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {339, 0, 1, 3, 2}, {113, 0, 1, 3, 2},
+      {340, 0, 2, 3, 2}, {340, 0, 1, 2, 2}, {340, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {452, 0, 1, 3, 2}, {151, 0, 1, 3, 2}, {453, 0, 2, 3, 2},
+      {453, 0, 1, 2, 2}, {453, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {479, 0, 1, 3, 2},
+      {160, 0, 1, 3, 2}, {480, 0, 2, 3, 2}, {480, 0, 1, 2, 2},
+      {480, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {403, 0, 1, 3, 2}, {134, 0, 1, 3, 2},
+      {404, 0, 2, 3, 2}, {404, 0, 1, 2, 2}, {404, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {538, 0, 1, 3, 2}, {179, 0, 1, 3, 2}, {539, 0, 2, 3, 2},
+      {539, 0, 1, 2, 2}, {539, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {678, 0, 1, 3, 2},
+      {226, 0, 1, 3, 2}, {679, 0, 2, 3, 2}, {679, 0, 1, 2, 2},
+      {679, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {719, 0, 1, 3, 2}, {239, 0, 1, 3, 2},
+      {720, 0, 2, 3, 2}, {720, 0, 1, 2, 2}, {720, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {604, 0, 1, 3, 2}, {201, 0, 1, 3, 2}, {605, 0, 2, 3, 2},
+      {605, 0, 1, 2, 2}, {605, 0, 1, 1, 2}, {0, 0, 1, 0, 0}
+    };
   }
 
   /* ==================== HARMONY (pulse 2) ==================== */
 
   @Override
   public Track getHarmony() {
-    Track t = new Track().withDefaults(V(5), D_V00);
-    t.addNotes(p2Head());
-    t.addNotes(p2Intro());                    // bars 0-3, gated cascade
-    t.addNotes(p2B4());                       // bars 4-8, P2's pump double
-    t.addNotes(p2B5());
-    t.addNotes(p2B6());
-    t.addNotes(p2B7());
-    t.addNotes(p2B8());
-    for (int i = 0; i < 4; i++) {             // bars 9-24: I J K L x4
-      t.addNotes(washBar(GS4, E4, CS4, A3));
-      t.addNotes(washBar(FS4, DS4, B3, FS3));
-      t.addNotes(washBar(E4, CS4, A3, E3));
-      t.addNotes(washBar(GS4, E4, B3, GS3));
+    Track t = new Track();
+    regs(t, p2Head());                        // the falling waterfall
+    p2Cascade(t, CASCADE_DUTY_FIRST);         // bars 0-3
+    // bars 4-7, doubles the pump
+    regs(t, p2Bar04());
+    regs(t, p2Bar05());
+    regs(t, p2Bar06());
+    regs(t, p2Bar07());
+    for (int i = 0; i < 5; i++) {            // bars 8-27, the wash
+      regs(t, p2Bar08());
+      regs(t, p2Bar09());
+      regs(t, p2Bar10());
+      regs(t, p2Bar11());
     }
-    t.addNotes(washBar(GS4, E4, CS4, A3));    // bars 25-27: I J K
-    t.addNotes(washBar(FS4, DS4, B3, FS3));
-    t.addNotes(washBar(E4, CS4, A3, E3));
-    t.addNotes(p2S2829());                    // comet falls
-    t.addNotes(p2S3031());
-    t.addNotes(p2Echo());                     // bars 32-35 + duty sliver
-    t.addNotes(p2Comedown());                 // rest of 36 + 37
-    t.addNotes(p2S3839());
-    t.addNotes(p2V());                        // bars 40-47: V V W W X X Y Y
-    t.addNotes(p2V());
-    t.addNotes(p2W());
-    t.addNotes(p2W());
-    t.addNotes(p2X());
-    t.addNotes(p2X());
-    t.addNotes(p2Y());
-    t.addNotes(p2Y());
+    regs(t, p2Bar28());                       // bars 28-31, comet falls
+    regs(t, p2Bar29());
+    regs(t, p2Bar30());
+    regs(t, p2Bar29());
+    regs(t, p2Bar32());                       // bars 32-35, dialogue
+    regs(t, p2Bar33());
+    regs(t, p2Bar34());
+    regs(t, p2Bar33());
+    // bars 36-39, comedown
+    regs(t, p2Bar36());
+    regs(t, p2Bar37());
+    regs(t, p2Bar38());
+    regs(t, p2Bar39());
+    // bars 40-47, outro
+    regs(t, p2Bar40());
+    regs(t, p2Bar40());
+    regs(t, p2Bar42());
+    regs(t, p2Bar42());
+    regs(t, p2Bar44());
+    regs(t, p2Bar44());
+    regs(t, p2Bar46());
+    regs(t, p2Bar46());
+    p2Cascade(t, CASCADE_DUTY_LOOP);
     return t;
   }
 
-  // Bars 9-27: the wash. A four-note chord arpeggio at 2 frames per note
-  // (56 notes a bar) climbing a v1..v6 staircase that steps every 21
-  // frames  each bar swells from whisper to full. Frame-exact to the
-  // capture, including the volume steps that land mid-note.
-  private static Track washBar(int a, int b, int c, int d) {
-    Track t = new Track().withDefaults(V(1), D_V00).withDecay(SOSTENUTO);
-    int[] cyc = {a, b, c, d};
-    for (int f = 0; f < W; f++) {
-      t.withVolume(V(1 + f / 21));
-      t.addNotes(cyc[(f / 2) % 4], 1);
-    }
-    return t;
+  private static void p2Cascade(Track t, int duty) {
+    regs(t, p2Bar00(duty));
+    regs(t, p2Bar01(duty));
+    regs(t, p2Bar02(duty));
+    regs(t, p2Bar03(duty));
   }
 
-  // Play-once head: the seven-note chord waterfall  C8 F#7 D7 B6 G#6 F#6
-  // E6 at one note PER FRAME, cycling, then the widened variant. Raw MIDI
-  // numbers are notes above the named-constant range (C8 = 108).
-  private static Track p2Head() {
-    Track t = new Track().withDefaults(V(5), D_V00).withDecay(SOSTENUTO);
-    t.withVolume(V(5));
-    t.addNotes(108, 1, 102, 1, 98, 1, B6, 1, GS6, 1, FS6, 1, 
-        E6, 1, 108, 1, 102, 1, 98, 1, B6, 1, GS6, 1, 
-        FS6, 1, E6, 1, 108, 1, 102, 1, 98, 1, B6, 1, 
-        GS6, 1, FS6, 1, E6, 1, 108, 1, 102, 1, 98, 1, 
-        B6, 1, GS6, 1, FS6, 1, E6, 1, 111, 1, 108, 1, 
-        105, 1, 102, 1, 100, 1, 98, 1, 96, 1, B6, 1, 
-        A6, 1, GS6, 1, G6, 1, FS6, 1, F6, 1, E6, 1, 
-        DS6, 1, D6, 1, CS6, 1, C6, 1, B5, 1, AS5, 2, 
-        A5, 1, GS5, 2, G5, 1, FS5, 2, F5, 1, 111, 1, 
-        108, 1, 105, 1, 102, 1, 100, 1, 98, 1, 96, 1, 
-        111, 1, 108, 1, 105, 1, 102, 1, 100, 1, 98, 1, 
-        96, 1, 111, 1, 108, 1, 105, 1, 102, 1, 100, 1, 
-        98, 1, 96, 1, B6, 1, A6, 1, GS6, 1, G6, 1, 
-        FS6, 1, F6, 1, E6, 1, 111, 1, 108, 1, 105, 1, 
-        102, 1, 100, 1, 98, 1, 96, 1, B6, 1, A6, 1, 
-        GS6, 1, G6, 1, FS6, 1, F6, 1, E6, 1, DS6, 1, 
-        D6, 1, CS6, 1, C6, 1, B5, 1, AS5, 2, A5, 1, 
-        GS5, 2, G5, 1, FS5, 2, F5, 1);
-    return t;
+  private static int[][] p2Head() {
+    return new int[][] {
+      {26, 10, 7, 5, 0}, {26, 10, 7, 5, 0}, {26, 10, 7, 5, 0},
+      {26, 10, 7, 5, 0}, {21, 5, 28, 5, 0}, {21, 5, 7, 5, 0}, {21, 5, 7, 5, 0},
+      {21, 5, 14, 5, 0}, {21, 5, 28, 5, 0}
+    };
   }
 
-  private static Track p2Intro() {
-    Track t = new Track().withDefaults(V(3), D_V00).withDecay(SOSTENUTO);
-    t.withVolume(V(3));
-    t.addNotes(115, 1, 114, 1, 113, 1, 112, 1, R, 1, R, 2, 
-        109, 1, 108, 2, R, 1, R, 2, R, 1, 105, 1, 
-        104, 2, R, 2, R, 2, 101, 2, 100, 3, 99, 3, 
-        98, 2, 97, 1, R, 2, R, 1, 96, 2, B6, 1, 
-        R, 3, R, 1, AS6, 2, A6, 1, R, 3, R, 1, 
-        GS6, 2, G6, 5, FS6, 4, R, 3, F6, 2, E6, 1, 
-        R, 4, DS6, 5, D6, 5, CS6, 1, R, 3, CS6, 2, 
-        C6, 2, R, 3, C6, 1, B5, 1, R, 5, B5, 1, 
-        AS5, 3, R, 3, AS5, 1, A5, 2, R, 4, A5, 1, 
-        GS5, 2, R, 4, GS5, 2, G5, 8, FS5, 1, R, 3, 
-        FS5, 3, R, 2, R, 2, F5, 3, R, 4, E5, 10, 
-        DS5, 1, R, 3, DS5, 3, R, 3, R, 1, D5, 10, 
-        CS5, 1, R, 3, CS5, 4, R, 3, CS5, 1, C5, 1, 
-        R, 5, C5, 4, R, 2, R, 1, B4, 3, R, 4, 
-        B4, 3, R, 2, R, 2, AS4, 7, A4, 4, R, 3, 
-        A4, 1, AS4, 2, R, 4, AS4, 3, R, 4, AS4, 1, 
-        B4, 10, R, 3, C5, 3, R, 4, C5, 3, R, 2, 
-        R, 2, CS5, 10, D5, 1, R, 3, D5, 3, R, 4, 
-        DS5, 10, E5, 1, R, 3, E5, 4, R, 2, R, 1, 
-        F5, 2, R, 5, F5, 1, FS5, 3, R, 3, FS5, 3, 
-        R, 4, G5, 3, R, 1, R, 3, GS5, 5, A5, 6, 
-        R, 1, R, 2, AS5, 3, R, 2, R, 2, B5, 3, 
-        R, 2, R, 2, C6, 4, CS6, 6, D6, 1, R, 3, 
-        D6, 1, DS6, 2, R, 3, R, 1, E6, 4, F6, 5, 
-        FS6, 2, R, 2, R, 1, G6, 4, R, 3, A6, 2, 
-        R, 2, R, 3, B6, 4, R, 3, 97, 3, R, 2, 
-        R, 2, 99, 1, 100, 2, R, 1, R, 2, R, 1, 
-        102, 1, 103, 2, 104, 2, 105, 2);
-    return t;
+  private static int[][] p2Bar00(int duty) {
+    return new int[][] {
+      {17, 1, 4, 3, duty}, {0, 0, 3, 0, 0}, {24, 1, 3, 3, duty},
+      {0, 0, 4, 0, 0}, {31, 1, 3, 3, duty}, {0, 0, 4, 0, 0},
+      {38, 1, 11, 3, duty}, {0, 0, 3, 0, 0}, {52, 1, 3, 3, duty},
+      {0, 0, 4, 0, 0}, {59, 1, 3, 3, duty}, {0, 0, 4, 0, 0},
+      {66, 1, 11, 3, duty}, {0, 0, 3, 0, 0}, {80, 1, 3, 3, duty},
+      {0, 0, 4, 0, 0}, {87, 1, 11, 3, duty}, {0, 0, 3, 0, 0},
+      {101, 1, 4, 3, duty}, {0, 0, 3, 0, 0}, {108, 1, 2, 3, duty},
+      {0, 0, 5, 0, 0}, {115, 1, 4, 3, duty}, {0, 0, 3, 0, 0},
+      {122, 1, 3, 3, duty}, {0, 0, 4, 0, 0}
+    };
   }
 
-  private static Track p2B4() {
-    Track t = new Track().withDefaults(V(3), D_V00).withDecay(SOSTENUTO);
-    t.addSegs(V_STEP, new int[][] {
-      {CS3, 1, 6}, {CS3, 1, 5}, {CS3, 1, 4}, {CS3, 1, 3}, {CS3, 1, 2}, {CS3, 1, 1},
-      {CS3, 1, 2}, {CS3, 1, 3}, {CS3, 1, 4}, {CS3, 1, 5}, {CS3, 1, 6}, {R, 3, 0},
-      {CS3, 1, 6}, {R, 6, 0}, {CS3, 1, 6}, {R, 6, 0}, {CS3, 1, 6}, {CS3, 1, 5},
-      {CS3, 1, 4}, {CS3, 1, 3}, {CS3, 1, 2}, {CS3, 1, 1}, {CS3, 1, 2}, {CS3, 1, 3},
-      {CS3, 1, 4}, {CS3, 1, 5}, {CS3, 1, 6}, {R, 3, 0}, {CS3, 1, 6}, {R, 6, 0},
-      {CS3, 1, 6}, {R, 6, 0}, {B2, 1, 6}, {B2, 1, 5}, {B2, 1, 4}, {B2, 1, 3},
-      {B2, 1, 2}, {B2, 1, 1}, {B2, 1, 2}, {CS3, 1, 6}, {CS3, 1, 5}, {CS3, 1, 4},
-      {CS3, 1, 3}, {CS3, 1, 2}, {CS3, 1, 1}, {CS3, 1, 2}, {CS3, 1, 3}, {CS3, 1, 4},
-      {CS3, 1, 5}, {CS3, 1, 6}, {R, 3, 0}, {B2, 1, 6}, {B2, 1, 5}, {B2, 1, 4},
-      {B2, 1, 3}, {B2, 1, 2}, {B2, 1, 1}, {B2, 1, 2}, {E3, 1, 6}, {E3, 1, 5},
-      {E3, 1, 4}, {E3, 1, 3}, {E3, 1, 2}, {E3, 1, 1}, {E3, 1, 2}, {E3, 1, 3},
-      {E3, 1, 4}, {E3, 1, 5}, {E3, 1, 6}, {R, 3, 0}, {E3, 1, 6}, {E3, 1, 5},
-      {E3, 1, 4}, {E3, 1, 3}, {E3, 1, 2}, {E3, 1, 1}, {E3, 1, 2}, {FS3, 1, 6},
-      {FS3, 1, 5}, {FS3, 1, 4}, {FS3, 1, 3}, {FS3, 1, 2}, {FS3, 1, 1}, {FS3, 1, 2}
-    });
-    return t;
+  private static int[][] p2Bar01(int duty) {
+    return new int[][] {
+      {129, 1, 3, 3, duty}, {0, 0, 4, 0, 0}, {136, 1, 11, 3, duty},
+      {0, 0, 3, 0, 0}, {150, 1, 3, 3, duty}, {0, 0, 4, 0, 0},
+      {157, 1, 3, 3, duty}, {0, 0, 4, 0, 0}, {164, 1, 11, 3, duty},
+      {0, 0, 3, 0, 0}, {178, 1, 3, 3, duty}, {0, 0, 4, 0, 0},
+      {185, 1, 11, 3, duty}, {0, 0, 3, 0, 0}, {199, 1, 4, 3, duty},
+      {0, 0, 3, 0, 0}, {206, 1, 2, 3, duty}, {0, 0, 5, 0, 0},
+      {213, 1, 4, 3, duty}, {0, 0, 3, 0, 0}, {220, 1, 3, 3, duty},
+      {0, 0, 4, 0, 0}, {227, 1, 3, 3, duty}, {0, 0, 4, 0, 0},
+      {234, 1, 7, 3, duty}
+    };
   }
 
-  private static Track p2B5() {
-    Track t = new Track().withDefaults(V(3), D_V00).withDecay(SOSTENUTO);
-    t.addSegs(V_STEP, new int[][] {
-      {CS3, 1, 6}, {CS3, 1, 5}, {CS3, 1, 4}, {CS3, 1, 3}, {CS3, 1, 2}, {CS3, 1, 1},
-      {CS3, 1, 2}, {CS3, 1, 3}, {CS3, 1, 4}, {CS3, 1, 5}, {CS3, 1, 6}, {R, 3, 0},
-      {CS3, 1, 6}, {R, 6, 0}, {CS3, 1, 6}, {R, 6, 0}, {CS3, 1, 6}, {CS3, 1, 5},
-      {CS3, 1, 4}, {CS3, 1, 3}, {CS3, 1, 2}, {CS3, 1, 1}, {CS3, 1, 2}, {CS3, 1, 3},
-      {CS3, 1, 4}, {CS3, 1, 5}, {CS3, 1, 6}, {R, 3, 0}, {CS3, 1, 6}, {R, 6, 0},
-      {CS3, 1, 6}, {R, 6, 0}, {B2, 1, 6}, {B2, 1, 5}, {B2, 1, 4}, {B2, 1, 3},
-      {B2, 1, 2}, {B2, 1, 1}, {B2, 1, 2}, {B2, 1, 3}, {B2, 1, 4}, {B2, 1, 5},
-      {B2, 1, 6}, {R, 3, 0}, {B2, 1, 6}, {B2, 1, 5}, {B2, 1, 4}, {B2, 1, 3},
-      {B2, 1, 2}, {B2, 1, 1}, {B2, 1, 2}, {CS3, 1, 6}, {CS3, 1, 5}, {CS3, 1, 4},
-      {CS3, 1, 3}, {CS3, 1, 2}, {CS3, 1, 1}, {CS3, 1, 2}, {E3, 1, 6}, {E3, 1, 5},
-      {E3, 1, 4}, {E3, 1, 3}, {E3, 1, 2}, {E3, 1, 1}, {E3, 1, 2}, {E3, 1, 3},
-      {E3, 1, 4}, {E3, 1, 5}, {E3, 1, 6}, {R, 3, 0}, {E3, 1, 6}, {E3, 1, 5},
-      {E3, 1, 4}, {E3, 1, 3}, {E3, 1, 2}, {E3, 1, 1}, {E3, 1, 2}, {DS3, 1, 6},
-      {DS3, 1, 5}, {DS3, 1, 4}, {DS3, 1, 3}, {DS3, 1, 2}, {DS3, 1, 1}, {DS3, 1, 2}
-    });
-    return t;
+  private static int[][] p2Bar02(int duty) {
+    return new int[][] {
+      {253, -1, 4, 3, duty}, {0, 0, 3, 0, 0}, {246, -1, 3, 3, duty},
+      {0, 0, 4, 0, 0}, {239, -1, 3, 3, duty}, {0, 0, 4, 0, 0},
+      {232, -1, 11, 3, duty}, {0, 0, 3, 0, 0}, {218, -1, 3, 3, duty},
+      {0, 0, 4, 0, 0}, {211, -1, 3, 3, duty}, {0, 0, 4, 0, 0},
+      {204, -1, 11, 3, duty}, {0, 0, 3, 0, 0}, {190, -1, 3, 3, duty},
+      {0, 0, 4, 0, 0}, {183, -1, 11, 3, duty}, {0, 0, 3, 0, 0},
+      {169, -1, 4, 3, duty}, {0, 0, 3, 0, 0}, {162, -1, 2, 3, duty},
+      {0, 0, 5, 0, 0}, {155, -1, 4, 3, duty}, {0, 0, 3, 0, 0},
+      {148, -1, 3, 3, duty}, {0, 0, 4, 0, 0}
+    };
   }
 
-  private static Track p2B6() {
-    Track t = new Track().withDefaults(V(3), D_V02).withDecay(SOSTENUTO);
-    t.addSegs(V_STEP, new int[][] {
-      {CS3, 1, 6}, {CS3, 1, 5}, {CS3, 1, 4}, {CS3, 1, 3}, {CS3, 1, 2}, {CS3, 1, 1},
-      {CS3, 1, 2}, {CS3, 1, 3}, {CS3, 1, 4}, {CS3, 1, 5}, {CS3, 1, 6}, {R, 3, 0},
-      {CS3, 1, 6}, {R, 6, 0}, {CS3, 1, 6}, {R, 6, 0}, {CS3, 1, 6}, {CS3, 1, 5},
-      {CS3, 1, 4}, {CS3, 1, 3}, {CS3, 1, 2}, {CS3, 1, 1}, {CS3, 1, 2}, {CS3, 1, 3},
-      {CS3, 1, 4}, {CS3, 1, 5}, {CS3, 1, 6}, {R, 3, 0}, {CS3, 1, 6}, {R, 6, 0},
-      {CS3, 1, 6}, {R, 6, 0}, {B2, 1, 6}, {B2, 1, 5}, {B2, 1, 4}, {B2, 1, 3},
-      {B2, 1, 2}, {B2, 1, 1}, {B2, 1, 2}, {CS3, 1, 6}, {CS3, 1, 5}, {CS3, 1, 4},
-      {CS3, 1, 3}, {CS3, 1, 2}, {CS3, 1, 1}, {CS3, 1, 2}, {CS3, 1, 3}, {CS3, 1, 4},
-      {CS3, 1, 5}, {CS3, 1, 6}, {R, 3, 0}, {B2, 1, 6}, {B2, 1, 5}, {B2, 1, 4},
-      {B2, 1, 3}, {B2, 1, 2}, {B2, 1, 1}, {B2, 1, 2}, {E3, 1, 6}, {E3, 1, 5},
-      {E3, 1, 4}, {E3, 1, 3}, {E3, 1, 2}, {E3, 1, 1}, {E3, 1, 2}, {E3, 1, 3},
-      {E3, 1, 4}, {E3, 1, 5}, {E3, 1, 6}, {R, 3, 0}, {E3, 1, 6}, {E3, 1, 5},
-      {E3, 1, 4}, {E3, 1, 3}, {E3, 1, 2}, {E3, 1, 1}, {E3, 1, 2}, {FS3, 1, 6},
-      {FS3, 1, 5}, {FS3, 1, 4}, {FS3, 1, 3}, {FS3, 1, 2}, {FS3, 1, 1}, {FS3, 1, 2}
-    });
-    return t;
+  private static int[][] p2Bar03(int duty) {
+    return new int[][] {
+      {141, -1, 3, 3, duty}, {0, 0, 4, 0, 0}, {134, -1, 11, 3, duty},
+      {0, 0, 3, 0, 0}, {120, -1, 3, 3, duty}, {0, 0, 4, 0, 0},
+      {113, -1, 3, 3, duty}, {0, 0, 4, 0, 0}, {106, -1, 11, 3, duty},
+      {0, 0, 3, 0, 0}, {92, -1, 3, 3, duty}, {0, 0, 4, 0, 0},
+      {85, -1, 11, 3, duty}, {0, 0, 3, 0, 0}, {71, -1, 4, 3, duty},
+      {0, 0, 3, 0, 0}, {64, -1, 2, 3, duty}, {0, 0, 5, 0, 0},
+      {57, -1, 4, 3, duty}, {0, 0, 3, 0, 0}, {50, -1, 3, 3, duty},
+      {0, 0, 4, 0, 0}, {43, -1, 3, 3, duty}, {0, 0, 4, 0, 0},
+      {36, -1, 7, 3, duty}
+    };
   }
 
-  private static Track p2B7() {
-    Track t = new Track().withDefaults(V(3), D_V02).withDecay(SOSTENUTO);
-    t.addSegs(V_STEP, new int[][] {
-      {CS3, 1, 6}, {CS3, 1, 5}, {CS3, 1, 4}, {CS3, 1, 3}, {CS3, 1, 2}, {CS3, 1, 1},
-      {CS3, 1, 2}, {CS3, 1, 3}, {CS3, 1, 4}, {CS3, 1, 5}, {CS3, 1, 6}, {R, 3, 0},
-      {CS3, 1, 6}, {R, 6, 0}, {CS3, 1, 6}, {R, 6, 0}, {CS3, 1, 6}, {CS3, 1, 5},
-      {CS3, 1, 4}, {CS3, 1, 3}, {CS3, 1, 2}, {CS3, 1, 1}, {CS3, 1, 2}, {CS3, 1, 3},
-      {CS3, 1, 4}, {CS3, 1, 5}, {CS3, 1, 6}, {R, 3, 0}, {CS3, 1, 6}, {R, 6, 0},
-      {CS3, 1, 6}, {R, 6, 0}, {B2, 1, 6}, {B2, 1, 5}, {B2, 1, 4}, {B2, 1, 3},
-      {B2, 1, 2}, {B2, 1, 1}, {B2, 1, 2}, {B2, 1, 3}, {B2, 1, 4}, {B2, 1, 5},
-      {B2, 1, 6}, {R, 3, 0}, {B2, 1, 6}, {B2, 1, 5}, {B2, 1, 4}, {B2, 1, 3},
-      {B2, 1, 2}, {B2, 1, 1}, {B2, 1, 2}, {CS3, 1, 6}, {CS3, 1, 5}, {CS3, 1, 4},
-      {CS3, 1, 3}, {CS3, 1, 2}, {CS3, 1, 1}, {CS3, 1, 2}, {E3, 1, 6}, {E3, 1, 5},
-      {E3, 1, 4}, {E3, 1, 3}, {E3, 1, 2}, {E3, 1, 1}, {E3, 1, 2}, {E3, 1, 3},
-      {E3, 1, 4}, {E3, 1, 5}, {E3, 1, 6}, {R, 3, 0}, {E3, 1, 6}, {E3, 1, 5},
-      {E3, 1, 4}, {E3, 1, 3}, {E3, 1, 2}, {E3, 1, 1}, {E3, 1, 2}, {DS3, 1, 6},
-      {DS3, 1, 5}, {DS3, 1, 4}, {DS3, 1, 3}, {DS3, 1, 2}, {DS3, 1, 1}, {DS3, 1, 2}
-    });
-    return t;
+  private static int[][] p2Bar04() {
+    return new int[][] {
+      {811, 0, 1, 6, 0}, {811, 0, 1, 5, 0}, {811, 0, 1, 4, 0},
+      {811, 0, 1, 3, 0}, {811, 0, 1, 2, 0}, {811, 0, 1, 1, 0},
+      {811, 0, 1, 2, 0}, {811, 0, 1, 3, 0}, {811, 0, 1, 4, 0},
+      {811, 0, 1, 5, 0}, {811, 0, 1, 6, 0}, {0, 0, 3, 0, 0}, {811, 0, 1, 6, 0},
+      {0, 0, 6, 0, 0}, {811, 0, 1, 6, 0}, {0, 0, 6, 0, 0}, {811, 0, 1, 6, 0},
+      {811, 0, 1, 5, 0}, {811, 0, 1, 4, 0}, {811, 0, 1, 3, 0},
+      {811, 0, 1, 2, 0}, {811, 0, 1, 1, 0}, {811, 0, 1, 2, 0},
+      {811, 0, 1, 3, 0}, {811, 0, 1, 4, 0}, {811, 0, 1, 5, 0},
+      {811, 0, 1, 6, 0}, {0, 0, 3, 0, 0}, {811, 0, 1, 6, 0}, {0, 0, 6, 0, 0},
+      {811, 0, 1, 6, 0}, {0, 0, 6, 0, 0}, {909, 0, 1, 6, 0}, {909, 0, 1, 5, 0},
+      {909, 0, 1, 4, 0}, {909, 0, 1, 3, 0}, {909, 0, 1, 2, 0},
+      {909, 0, 1, 1, 0}, {909, 0, 1, 2, 0}, {811, 0, 1, 6, 0},
+      {811, 0, 1, 5, 0}, {811, 0, 1, 4, 0}, {811, 0, 1, 3, 0},
+      {811, 0, 1, 2, 0}, {811, 0, 1, 1, 0}, {811, 0, 1, 2, 0},
+      {811, 0, 1, 3, 0}, {811, 0, 1, 4, 0}, {811, 0, 1, 5, 0},
+      {811, 0, 1, 6, 0}, {0, 0, 3, 0, 0}, {909, 0, 1, 6, 0}, {909, 0, 1, 5, 0},
+      {909, 0, 1, 4, 0}, {909, 0, 1, 3, 0}, {909, 0, 1, 2, 0},
+      {909, 0, 1, 1, 0}, {909, 0, 1, 2, 0}, {682, 0, 1, 6, 0},
+      {682, 0, 1, 5, 0}, {682, 0, 1, 4, 0}, {682, 0, 1, 3, 0},
+      {682, 0, 1, 2, 0}, {682, 0, 1, 1, 0}, {682, 0, 1, 2, 0},
+      {682, 0, 1, 3, 0}, {682, 0, 1, 4, 0}, {682, 0, 1, 5, 0},
+      {682, 0, 1, 6, 0}, {0, 0, 3, 0, 0}, {682, 0, 1, 6, 0}, {682, 0, 1, 5, 0},
+      {682, 0, 1, 4, 0}, {682, 0, 1, 3, 0}, {682, 0, 1, 2, 0},
+      {682, 0, 1, 1, 0}, {682, 0, 1, 2, 0}, {608, 0, 1, 6, 0},
+      {608, 0, 1, 5, 0}, {608, 0, 1, 4, 0}, {608, 0, 1, 3, 0},
+      {608, 0, 1, 2, 0}, {608, 0, 1, 1, 0}, {608, 0, 1, 2, 0}
+    };
   }
 
-  private static Track p2B8() {
-    Track t = new Track().withDefaults(V(3), D_V00).withDecay(SOSTENUTO);
-    t.addSegs(V_STEP, new int[][] {
-      {GS4, 2, 1}, {E4, 2, 1}, {B3, 2, 1}, {GS3, 2, 1}, {GS4, 2, 1}, {E4, 2, 1},
-      {B3, 2, 1}, {GS3, 2, 1}, {GS4, 2, 1}, {E4, 2, 1}, {B3, 1, 1}, {B3, 1, 2},
-      {GS3, 2, 2}, {GS4, 2, 2}, {E4, 2, 2}, {B3, 2, 2}, {GS3, 2, 2}, {GS4, 2, 2},
-      {E4, 2, 2}, {B3, 2, 2}, {GS3, 2, 2}, {GS4, 2, 2}, {E4, 2, 3}, {B3, 2, 3},
-      {GS3, 2, 3}, {GS4, 2, 3}, {E4, 2, 3}, {B3, 2, 3}, {GS3, 2, 3}, {GS4, 2, 3},
-      {E4, 2, 3}, {B3, 2, 3}, {GS3, 1, 3}, {GS3, 1, 4}, {GS4, 2, 4}, {E4, 2, 4},
-      {B3, 2, 4}, {GS3, 2, 4}, {GS4, 2, 4}, {E4, 2, 4}, {B3, 2, 4}, {GS3, 2, 4},
-      {GS4, 2, 4}, {E4, 2, 4}, {B3, 2, 5}, {GS3, 2, 5}, {GS4, 2, 5}, {E4, 2, 5},
-      {B3, 2, 5}, {GS3, 2, 5}, {GS4, 2, 5}, {E4, 2, 5}, {B3, 2, 5}, {GS3, 2, 5},
-      {GS4, 1, 5}, {GS4, 1, 6}, {E4, 2, 6}, {B3, 2, 6}, {GS3, 2, 6}
-    });
-    return t;
+  private static int[][] p2Bar05() {
+    return new int[][] {
+      {811, 0, 1, 6, 0}, {811, 0, 1, 5, 0}, {811, 0, 1, 4, 0},
+      {811, 0, 1, 3, 0}, {811, 0, 1, 2, 0}, {811, 0, 1, 1, 0},
+      {811, 0, 1, 2, 0}, {811, 0, 1, 3, 0}, {811, 0, 1, 4, 0},
+      {811, 0, 1, 5, 0}, {811, 0, 1, 6, 0}, {0, 0, 3, 0, 0}, {811, 0, 1, 6, 0},
+      {0, 0, 6, 0, 0}, {811, 0, 1, 6, 0}, {0, 0, 6, 0, 0}, {811, 0, 1, 6, 0},
+      {811, 0, 1, 5, 0}, {811, 0, 1, 4, 0}, {811, 0, 1, 3, 0},
+      {811, 0, 1, 2, 0}, {811, 0, 1, 1, 0}, {811, 0, 1, 2, 0},
+      {811, 0, 1, 3, 0}, {811, 0, 1, 4, 0}, {811, 0, 1, 5, 0},
+      {811, 0, 1, 6, 0}, {0, 0, 3, 0, 0}, {811, 0, 1, 6, 0}, {0, 0, 6, 0, 0},
+      {811, 0, 1, 6, 0}, {0, 0, 6, 0, 0}, {909, 0, 1, 6, 0}, {909, 0, 1, 5, 0},
+      {909, 0, 1, 4, 0}, {909, 0, 1, 3, 0}, {909, 0, 1, 2, 0},
+      {909, 0, 1, 1, 0}, {909, 0, 1, 2, 0}, {909, 0, 1, 3, 0},
+      {909, 0, 1, 4, 0}, {909, 0, 1, 5, 0}, {909, 0, 1, 6, 0}, {0, 0, 3, 0, 0},
+      {909, 0, 1, 6, 0}, {909, 0, 1, 5, 0}, {909, 0, 1, 4, 0},
+      {909, 0, 1, 3, 0}, {909, 0, 1, 2, 0}, {909, 0, 1, 1, 0},
+      {909, 0, 1, 2, 0}, {811, 0, 1, 6, 0}, {811, 0, 1, 5, 0},
+      {811, 0, 1, 4, 0}, {811, 0, 1, 3, 0}, {811, 0, 1, 2, 0},
+      {811, 0, 1, 1, 0}, {811, 0, 1, 2, 0}, {682, 0, 1, 6, 0},
+      {682, 0, 1, 5, 0}, {682, 0, 1, 4, 0}, {682, 0, 1, 3, 0},
+      {682, 0, 1, 2, 0}, {682, 0, 1, 1, 0}, {682, 0, 1, 2, 0},
+      {682, 0, 1, 3, 0}, {682, 0, 1, 4, 0}, {682, 0, 1, 5, 0},
+      {682, 0, 1, 6, 0}, {0, 0, 3, 0, 0}, {682, 0, 1, 6, 0}, {682, 0, 1, 5, 0},
+      {682, 0, 1, 4, 0}, {682, 0, 1, 3, 0}, {682, 0, 1, 2, 0},
+      {682, 0, 1, 1, 0}, {682, 0, 1, 2, 0}, {723, 0, 1, 6, 0},
+      {723, 0, 1, 5, 0}, {723, 0, 1, 4, 0}, {723, 0, 1, 3, 0},
+      {723, 0, 1, 2, 0}, {723, 0, 1, 1, 0}, {723, 0, 1, 2, 0}
+    };
   }
 
-  private static Track p2S2829() {
-    Track t = new Track().withDefaults(V(1), D_V00).withDecay(SOSTENUTO);
-    t.addNotes(R, 13, R, 1);
-    t.withVolume(V(2));
-    t.addNotes(118, 1, 114, 1, 109, 1, 105, 1, 102, 1, 100, 1, 
-        97, 1, CS6, 13, C6, 2, B5, 1, AS5, 1, A5, 1, 
-        GS5, 1, G5, 1, FS5, 1, F5, 1, E5, 1, DS5, 1, 
-        D5, 1, CS5, 2, C5, 2, B4, 2, AS4, 3, A4, 2, 
-        GS4, 3, G4, 3, B5, 13, AS5, 2, A5, 1, GS5, 1, 
-        G5, 1, FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, 
-        CS5, 1, C5, 1, B4, 2, AS4, 3, A4, 2, GS4, 3, 
-        G4, 2, FS4, 3, F4, 2, CS6, 13, C6, 2, B5, 1, 
-        AS5, 1, A5, 1, GS5, 1, G5, 1, FS5, 1, F5, 1, 
-        E5, 1, DS5, 1, D5, 1, CS5, 2, C5, 2, B4, 2, 
-        AS4, 3, A4, 2, GS4, 3, G4, 3, DS6, 13, D6, 2, 
-        CS6, 1, C6, 1, B5, 1, AS5, 1, A5, 1, GS5, 1, 
-        G5, 1, FS5, 1, F5, 1, E5, 1, DS5, 2, D5, 2, 
-        CS5, 2, C5, 2, B4, 2, AS4, 2, A4, 3, GS4, 2, 
-        E6, 13, DS6, 2, D6, 1, CS6, 1, C6, 1, B5, 1, 
-        AS5, 1, A5, 1, GS5, 1, G5, 1, FS5, 1, F5, 1, 
-        E5, 2, DS5, 1, DS6, 7);
-    return t;
+  private static int[][] p2Bar06() {
+    return new int[][] {
+      {811, 0, 1, 6, 2}, {811, 0, 1, 5, 2}, {811, 0, 1, 4, 2},
+      {811, 0, 1, 3, 2}, {811, 0, 1, 2, 2}, {811, 0, 1, 1, 2},
+      {811, 0, 1, 2, 2}, {811, 0, 1, 3, 2}, {811, 0, 1, 4, 2},
+      {811, 0, 1, 5, 2}, {811, 0, 1, 6, 2}, {0, 0, 3, 0, 0}, {811, 0, 1, 6, 2},
+      {0, 0, 6, 0, 0}, {811, 0, 1, 6, 2}, {0, 0, 6, 0, 0}, {811, 0, 1, 6, 2},
+      {811, 0, 1, 5, 2}, {811, 0, 1, 4, 2}, {811, 0, 1, 3, 2},
+      {811, 0, 1, 2, 2}, {811, 0, 1, 1, 2}, {811, 0, 1, 2, 2},
+      {811, 0, 1, 3, 2}, {811, 0, 1, 4, 2}, {811, 0, 1, 5, 2},
+      {811, 0, 1, 6, 2}, {0, 0, 3, 0, 0}, {811, 0, 1, 6, 2}, {0, 0, 6, 0, 0},
+      {811, 0, 1, 6, 2}, {0, 0, 6, 0, 0}, {909, 0, 1, 6, 2}, {909, 0, 1, 5, 2},
+      {909, 0, 1, 4, 2}, {909, 0, 1, 3, 2}, {909, 0, 1, 2, 2},
+      {909, 0, 1, 1, 2}, {909, 0, 1, 2, 2}, {811, 0, 1, 6, 2},
+      {811, 0, 1, 5, 2}, {811, 0, 1, 4, 2}, {811, 0, 1, 3, 2},
+      {811, 0, 1, 2, 2}, {811, 0, 1, 1, 2}, {811, 0, 1, 2, 2},
+      {811, 0, 1, 3, 2}, {811, 0, 1, 4, 2}, {811, 0, 1, 5, 2},
+      {811, 0, 1, 6, 2}, {0, 0, 3, 0, 0}, {909, 0, 1, 6, 2}, {909, 0, 1, 5, 2},
+      {909, 0, 1, 4, 2}, {909, 0, 1, 3, 2}, {909, 0, 1, 2, 2},
+      {909, 0, 1, 1, 2}, {909, 0, 1, 2, 2}, {682, 0, 1, 6, 2},
+      {682, 0, 1, 5, 2}, {682, 0, 1, 4, 2}, {682, 0, 1, 3, 2},
+      {682, 0, 1, 2, 2}, {682, 0, 1, 1, 2}, {682, 0, 1, 2, 2},
+      {682, 0, 1, 3, 2}, {682, 0, 1, 4, 2}, {682, 0, 1, 5, 2},
+      {682, 0, 1, 6, 2}, {0, 0, 3, 0, 0}, {682, 0, 1, 6, 2}, {682, 0, 1, 5, 2},
+      {682, 0, 1, 4, 2}, {682, 0, 1, 3, 2}, {682, 0, 1, 2, 2},
+      {682, 0, 1, 1, 2}, {682, 0, 1, 2, 2}, {608, 0, 1, 6, 2},
+      {608, 0, 1, 5, 2}, {608, 0, 1, 4, 2}, {608, 0, 1, 3, 2},
+      {608, 0, 1, 2, 2}, {608, 0, 1, 1, 2}, {608, 0, 1, 2, 2}
+    };
   }
 
-  private static Track p2S3031() {
-    Track t = new Track().withDefaults(V(1), D_V00).withDecay(SOSTENUTO);
-    t.withVolume(V(2));
-    t.addNotes(DS6, 6, D6, 2, CS6, 1, C6, 1, B5, 1, AS5, 1, 
-        A5, 1, GS5, 1, G5, 1, FS5, 1, F5, 1, E5, 1, 
-        DS5, 2, D5, 1, CS6, 13, C6, 2, B5, 1, AS5, 1, 
-        A5, 1, GS5, 1, G5, 1, FS5, 1, F5, 1, E5, 1, 
-        DS5, 1, D5, 1, CS5, 2, C5, 2, B4, 2, AS4, 3, 
-        A4, 2, GS4, 3, G4, 3, B5, 13, AS5, 2, A5, 1, 
-        GS5, 1, G5, 1, FS5, 1, F5, 1, E5, 1, DS5, 1, 
-        D5, 1, CS5, 1, C5, 1, B4, 2, AS4, 3, A4, 2, 
-        GS4, 3, G4, 2, FS4, 3, F4, 2, CS6, 13, C6, 2, 
-        B5, 1, AS5, 1, A5, 1, GS5, 1, G5, 1, FS5, 1, 
-        F5, 1, E5, 1, DS5, 1, D5, 1, CS5, 2, C5, 2, 
-        B4, 2, AS4, 3, A4, 2, GS4, 3, G4, 3, DS6, 13, 
-        D6, 2, CS6, 1, C6, 1, B5, 1, AS5, 1, A5, 1, 
-        GS5, 1, G5, 1, FS5, 1, F5, 1, E5, 1, DS5, 2, 
-        D5, 2, CS5, 2, C5, 2, B4, 2, AS4, 2, A4, 3, 
-        GS4, 2, E6, 13, DS6, 2, D6, 1, CS6, 1, C6, 1, 
-        B5, 1, AS5, 1, A5, 1, GS5, 1, G5, 1, FS5, 1, 
-        F5, 1, E5, 2, DS5, 1, DS6, 7);
-    return t;
+  private static int[][] p2Bar07() {
+    return new int[][] {
+      {811, 0, 1, 6, 2}, {811, 0, 1, 5, 2}, {811, 0, 1, 4, 2},
+      {811, 0, 1, 3, 2}, {811, 0, 1, 2, 2}, {811, 0, 1, 1, 2},
+      {811, 0, 1, 2, 2}, {811, 0, 1, 3, 2}, {811, 0, 1, 4, 2},
+      {811, 0, 1, 5, 2}, {811, 0, 1, 6, 2}, {0, 0, 3, 0, 0}, {811, 0, 1, 6, 2},
+      {0, 0, 6, 0, 0}, {811, 0, 1, 6, 2}, {0, 0, 6, 0, 0}, {811, 0, 1, 6, 2},
+      {811, 0, 1, 5, 2}, {811, 0, 1, 4, 2}, {811, 0, 1, 3, 2},
+      {811, 0, 1, 2, 2}, {811, 0, 1, 1, 2}, {811, 0, 1, 2, 2},
+      {811, 0, 1, 3, 2}, {811, 0, 1, 4, 2}, {811, 0, 1, 5, 2},
+      {811, 0, 1, 6, 2}, {0, 0, 3, 0, 0}, {811, 0, 1, 6, 2}, {0, 0, 6, 0, 0},
+      {811, 0, 1, 6, 2}, {0, 0, 6, 0, 0}, {909, 0, 1, 6, 2}, {909, 0, 1, 5, 2},
+      {909, 0, 1, 4, 2}, {909, 0, 1, 3, 2}, {909, 0, 1, 2, 2},
+      {909, 0, 1, 1, 2}, {909, 0, 1, 2, 2}, {909, 0, 1, 3, 2},
+      {909, 0, 1, 4, 2}, {909, 0, 1, 5, 2}, {909, 0, 1, 6, 2}, {0, 0, 3, 0, 0},
+      {909, 0, 1, 6, 2}, {909, 0, 1, 5, 2}, {909, 0, 1, 4, 2},
+      {909, 0, 1, 3, 2}, {909, 0, 1, 2, 2}, {909, 0, 1, 1, 2},
+      {909, 0, 1, 2, 2}, {811, 0, 1, 6, 2}, {811, 0, 1, 5, 2},
+      {811, 0, 1, 4, 2}, {811, 0, 1, 3, 2}, {811, 0, 1, 2, 2},
+      {811, 0, 1, 1, 2}, {811, 0, 1, 2, 2}, {682, 0, 1, 6, 2},
+      {682, 0, 1, 5, 2}, {682, 0, 1, 4, 2}, {682, 0, 1, 3, 2},
+      {682, 0, 1, 2, 2}, {682, 0, 1, 1, 2}, {682, 0, 1, 2, 2},
+      {682, 0, 1, 3, 2}, {682, 0, 1, 4, 2}, {682, 0, 1, 5, 2},
+      {682, 0, 1, 6, 2}, {0, 0, 3, 0, 0}, {682, 0, 1, 6, 2}, {682, 0, 1, 5, 2},
+      {682, 0, 1, 4, 2}, {682, 0, 1, 3, 2}, {682, 0, 1, 2, 2},
+      {682, 0, 1, 1, 2}, {682, 0, 1, 2, 2}, {723, 0, 1, 6, 2},
+      {723, 0, 1, 5, 2}, {723, 0, 1, 4, 2}, {723, 0, 1, 3, 2},
+      {723, 0, 1, 2, 2}, {723, 0, 1, 1, 2}, {723, 0, 1, 2, 2}
+    };
   }
 
-  // Bars 32-35: P2's half of the duty dialogue, trailing P1 by 21 frames
-  // (three sixteenths) with the same V02/V03/V00 choreography.
-  private static Track p2Echo() {
-    Track t = new Track().withDefaults(V(3), D_V00).withDecay(SOSTENUTO);
-    t.withDuty(D_V00);
-    t.withVolume(V(2));
-    t.addNotes(DS6, 6, D6, 2, CS6, 1, C6, 1, B5, 1, AS5, 1, 
-        A5, 1, GS5, 1, G5, 1, FS5, 1, F5, 1, E5, 1, 
-        DS5, 2, D5, 1);
-    t.withDuty(D_V02);
-    t.withVolume(V(2));
-    t.addNotes(CS6, 13, C6, 2, B5, 1, AS5, 1, A5, 1, GS5, 1, 
-        G5, 1, FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, 
-        CS5, 2, C5, 2, B4, 2, AS4, 3, A4, 2, GS4, 3, 
-        G4, 3, B5, 13, AS5, 2, A5, 1, GS5, 1, G5, 1, 
-        FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, CS5, 1, 
-        C5, 1, B4, 2, AS4, 3, A4, 2, GS4, 3, G4, 2, 
-        FS4, 3, F4, 2);
-    t.withDuty(D_V03);
-    t.withVolume(V(2));
-    t.addNotes(CS6, 13, C6, 2, B5, 1, AS5, 1, A5, 1, GS5, 1, 
-        G5, 1, FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, 
-        CS5, 2, C5, 2, B4, 2, AS4, 3, A4, 2, GS4, 3, 
-        G4, 3, DS6, 13, D6, 2, CS6, 1, C6, 1, B5, 1, 
-        AS5, 1, A5, 1, GS5, 1, G5, 1, FS5, 1, F5, 1, 
-        E5, 1, DS5, 2, D5, 2, CS5, 2, C5, 2, B4, 2, 
-        AS4, 2, A4, 3, GS4, 2);
-    t.withDuty(D_V00);
-    t.withVolume(V(2));
-    t.addNotes(E6, 13, DS6, 2, D6, 1, CS6, 1, C6, 1, B5, 1, 
-        AS5, 1, A5, 1, GS5, 1, G5, 1, FS5, 1, F5, 1, 
-        E5, 2, DS5, 1);
-    t.withDuty(D_V03);
-    t.withVolume(V(2));
-    t.addNotes(DS6, 13, D6, 2, CS6, 1, C6, 1, B5, 1, AS5, 1, 
-        A5, 1, GS5, 1, G5, 1, FS5, 1, F5, 1, E5, 1, 
-        DS5, 2, D5, 1);
-    t.withDuty(D_V02);
-    t.withVolume(V(2));
-    t.addNotes(CS6, 13, C6, 2, B5, 1, AS5, 1, A5, 1, GS5, 1, 
-        G5, 1, FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, 
-        CS5, 2, C5, 2, B4, 2, AS4, 3, A4, 2, GS4, 3, 
-        G4, 3, B5, 13, AS5, 2, A5, 1, GS5, 1, G5, 1, 
-        FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, CS5, 1, 
-        C5, 1, B4, 2, AS4, 3, A4, 2, GS4, 3, G4, 2, 
-        FS4, 3, F4, 2);
-    t.withDuty(D_V03);
-    t.withVolume(V(2));
-    t.addNotes(CS6, 13, C6, 2, B5, 1, AS5, 1, A5, 1, GS5, 1, 
-        G5, 1, FS5, 1, F5, 1, E5, 1, DS5, 1, D5, 1, 
-        CS5, 2, C5, 2, B4, 2, AS4, 3, A4, 2, GS4, 3, 
-        G4, 3, DS6, 13, D6, 2, CS6, 1, C6, 1, B5, 1, 
-        AS5, 1, A5, 1, GS5, 1, G5, 1, FS5, 1, F5, 1, 
-        E5, 1, DS5, 2, D5, 2, CS5, 2, C5, 2, B4, 2, 
-        AS4, 2, A4, 3, GS4, 2);
-    t.withDuty(D_V00);
-    t.withVolume(V(2));
-    t.addNotes(E6, 13, DS6, 2, D6, 1, CS6, 1, C6, 1, B5, 1, 
-        AS5, 1, A5, 1, GS5, 1, G5, 1, FS5, 1, F5, 1, 
-        E5, 2, DS5, 1);
-    t.withDuty(D_V03);
-    t.withVolume(V(2));
-    t.addNotes(DS6, 13, D6, 2, CS6, 1, C6, 1, B5, 1, AS5, 1, 
-        A5, 1, GS5, 1, G5, 1, FS5, 1, F5, 1, E5, 1, 
-        DS5, 2, D5, 1);
-    return t;
+  private static int[][] p2Bar08() {
+    return new int[][] {
+      {269, 0, 2, 1, 0}, {339, 0, 2, 1, 0}, {452, 0, 2, 1, 0},
+      {538, 0, 2, 1, 0}, {269, 0, 2, 1, 0}, {339, 0, 2, 1, 0},
+      {452, 0, 2, 1, 0}, {538, 0, 2, 1, 0}, {269, 0, 2, 1, 0},
+      {339, 0, 2, 1, 0}, {452, 0, 1, 1, 0}, {452, 0, 1, 2, 0},
+      {538, 0, 2, 2, 0}, {269, 0, 2, 2, 0}, {339, 0, 2, 2, 0},
+      {452, 0, 2, 2, 0}, {538, 0, 2, 2, 0}, {269, 0, 2, 2, 0},
+      {339, 0, 2, 2, 0}, {452, 0, 2, 2, 0}, {538, 0, 2, 2, 0},
+      {269, 0, 2, 2, 0}, {339, 0, 2, 3, 0}, {452, 0, 2, 3, 0},
+      {538, 0, 2, 3, 0}, {269, 0, 2, 3, 0}, {339, 0, 2, 3, 0},
+      {452, 0, 2, 3, 0}, {538, 0, 2, 3, 0}, {269, 0, 2, 3, 0},
+      {339, 0, 2, 3, 0}, {452, 0, 2, 3, 0}, {538, 0, 1, 3, 0},
+      {538, 0, 1, 4, 0}, {269, 0, 2, 4, 0}, {339, 0, 2, 4, 0},
+      {452, 0, 2, 4, 0}, {538, 0, 2, 4, 0}, {269, 0, 2, 4, 0},
+      {339, 0, 2, 4, 0}, {452, 0, 2, 4, 0}, {538, 0, 2, 4, 0},
+      {269, 0, 2, 4, 0}, {339, 0, 2, 4, 0}, {452, 0, 2, 5, 0},
+      {538, 0, 2, 5, 0}, {269, 0, 2, 5, 0}, {339, 0, 2, 5, 0},
+      {452, 0, 2, 5, 0}, {538, 0, 2, 5, 0}, {269, 0, 2, 5, 0},
+      {339, 0, 2, 5, 0}, {452, 0, 2, 5, 0}, {538, 0, 2, 5, 0},
+      {269, 0, 1, 5, 0}, {269, 0, 1, 6, 0}, {339, 0, 2, 6, 0},
+      {452, 0, 2, 6, 0}, {538, 0, 2, 6, 0}
+    };
   }
 
-  private static Track p2Comedown() {
-    Track t = new Track().withDefaults(V(3), D_V02).withDecay(SOSTENUTO);
-    t.addSegs(V_STEP, new int[][] {
-      {CS3, 5, 2}, {CS3, 1, 1}, {R, 1, 0}, {B2, 5, 2}, {B2, 1, 1}, {R, 1, 0},
-      {CS3, 5, 2}, {CS3, 1, 1}, {R, 1, 0}, {E3, 5, 2}, {E3, 1, 1}, {R, 1, 0},
-      {FS3, 5, 2}, {FS3, 1, 1}, {R, 1, 0}, {GS3, 5, 2}, {GS3, 1, 1}, {R, 1, 0},
-      {B3, 5, 2}, {B3, 1, 1}, {R, 1, 0}, {CS4, 5, 2}, {CS4, 1, 1}, {R, 1, 0},
-      {E4, 5, 2}, {E4, 1, 1}, {R, 1, 0}, {B3, 5, 2}, {B3, 1, 1}, {R, 1, 0},
-      {AS3, 5, 2}, {AS3, 1, 1}, {R, 1, 0}, {CS4, 5, 2}, {CS4, 1, 1}, {R, 1, 0},
-      {GS3, 5, 2}, {GS3, 1, 1}, {R, 1, 0}, {E3, 5, 2}, {E3, 1, 1}, {R, 1, 0},
-      {DS3, 5, 2}, {DS3, 1, 1}, {R, 1, 0}, {FS3, 5, 2}, {FS3, 1, 1}, {R, 1, 0},
-      {CS3, 5, 2}, {CS3, 1, 1}, {R, 1, 0}, {B2, 5, 2}, {B2, 1, 1}, {R, 1, 0},
-      {CS3, 5, 2}, {CS3, 1, 1}, {R, 1, 0}, {E3, 5, 2}, {E3, 1, 1}, {R, 1, 0},
-      {FS3, 5, 2}, {FS3, 1, 1}, {R, 1, 0}, {GS3, 5, 2}, {GS3, 1, 1}, {R, 1, 0},
-      {B3, 5, 2}, {B3, 1, 1}, {R, 1, 0}, {CS4, 5, 2}, {CS4, 1, 1}, {R, 1, 0},
-      {E4, 5, 2}, {E4, 1, 1}, {R, 1, 0}, {B3, 5, 2}, {B3, 1, 1}, {R, 1, 0},
-      {AS3, 5, 2}, {AS3, 1, 1}, {R, 1, 0}, {CS4, 5, 2}, {CS4, 1, 1}, {R, 1, 0},
-      {GS3, 5, 2}, {GS3, 1, 1}, {R, 1, 0}
-    });
-    return t;
+  private static int[][] p2Bar09() {
+    return new int[][] {
+      {269, 0, 2, 1, 0}, {339, 0, 2, 1, 0}, {403, 0, 2, 1, 0},
+      {508, 0, 2, 1, 0}, {269, 0, 2, 1, 0}, {339, 0, 2, 1, 0},
+      {403, 0, 2, 1, 0}, {508, 0, 2, 1, 0}, {269, 0, 2, 1, 0},
+      {339, 0, 2, 1, 0}, {403, 0, 1, 1, 0}, {403, 0, 1, 2, 0},
+      {508, 0, 2, 2, 0}, {269, 0, 2, 2, 0}, {339, 0, 2, 2, 0},
+      {403, 0, 2, 2, 0}, {508, 0, 2, 2, 0}, {269, 0, 2, 2, 0},
+      {339, 0, 2, 2, 0}, {403, 0, 2, 2, 0}, {508, 0, 2, 2, 0},
+      {269, 0, 2, 2, 0}, {339, 0, 2, 3, 0}, {403, 0, 2, 3, 0},
+      {508, 0, 2, 3, 0}, {269, 0, 2, 3, 0}, {339, 0, 2, 3, 0},
+      {403, 0, 2, 3, 0}, {508, 0, 2, 3, 0}, {269, 0, 2, 3, 0},
+      {339, 0, 2, 3, 0}, {403, 0, 2, 3, 0}, {508, 0, 1, 3, 0},
+      {508, 0, 1, 4, 0}, {269, 0, 2, 4, 0}, {339, 0, 2, 4, 0},
+      {403, 0, 2, 4, 0}, {508, 0, 2, 4, 0}, {269, 0, 2, 4, 0},
+      {339, 0, 2, 4, 0}, {403, 0, 2, 4, 0}, {508, 0, 2, 4, 0},
+      {269, 0, 2, 4, 0}, {339, 0, 2, 4, 0}, {403, 0, 2, 5, 0},
+      {508, 0, 2, 5, 0}, {269, 0, 2, 5, 0}, {339, 0, 2, 5, 0},
+      {403, 0, 2, 5, 0}, {508, 0, 2, 5, 0}, {269, 0, 2, 5, 0},
+      {339, 0, 2, 5, 0}, {403, 0, 2, 5, 0}, {508, 0, 2, 5, 0},
+      {269, 0, 1, 5, 0}, {269, 0, 1, 6, 0}, {339, 0, 2, 6, 0},
+      {403, 0, 2, 6, 0}, {508, 0, 2, 6, 0}
+    };
   }
 
-  private static Track p2S3839() {
-    Track t = new Track().withDefaults(V(3), D_V02).withDecay(SOSTENUTO);
-    t.addSegs(V_STEP, new int[][] {
-      {E3, 5, 2}, {E3, 1, 1}, {R, 1, 0}, {DS3, 5, 2}, {DS3, 1, 1}, {R, 1, 0},
-      {FS3, 5, 2}, {FS3, 1, 1}, {R, 1, 0}, {CS3, 1, 2}, {GS4, 1, 2}, {CS3, 3, 2},
-      {CS3, 1, 1}, {R, 1, 0}, {B2, 1, 2}, {FS4, 1, 2}, {B2, 3, 2}, {B2, 1, 1},
-      {R, 1, 0}, {CS3, 1, 2}, {GS4, 1, 2}, {CS3, 3, 2}, {CS3, 1, 1}, {R, 1, 0},
-      {E3, 1, 2}, {B4, 1, 2}, {E3, 3, 2}, {E3, 1, 1}, {R, 1, 0}, {FS3, 1, 2},
-      {CS5, 1, 2}, {FS3, 3, 2}, {FS3, 1, 1}, {R, 1, 0}, {GS3, 1, 2}, {DS5, 1, 2},
-      {GS3, 3, 2}, {GS3, 1, 1}, {R, 1, 0}, {B3, 1, 2}, {FS5, 1, 2}, {B3, 3, 2},
-      {B3, 1, 1}, {R, 1, 0}, {CS4, 1, 2}, {GS5, 1, 2}, {CS4, 3, 2}, {CS4, 1, 1},
-      {R, 1, 0}, {E4, 1, 2}, {B5, 1, 2}, {E4, 3, 2}, {E4, 1, 1}, {R, 1, 0},
-      {B3, 1, 2}, {FS5, 1, 2}, {B3, 3, 2}, {B3, 1, 1}, {R, 1, 0}, {AS3, 1, 2},
-      {F5, 1, 2}, {AS3, 3, 2}, {AS3, 1, 1}, {R, 1, 0}, {CS4, 1, 2}, {GS5, 1, 2},
-      {CS4, 3, 2}, {CS4, 1, 1}, {R, 1, 0}, {GS3, 1, 2}, {DS5, 1, 2}, {GS3, 3, 2},
-      {GS3, 1, 1}, {R, 1, 0}, {E3, 1, 2}, {B4, 1, 2}, {E3, 3, 2}, {E3, 1, 1},
-      {R, 1, 0}, {DS3, 1, 2}, {AS4, 1, 2}, {DS3, 3, 2}, {DS3, 1, 1}, {R, 1, 0},
-      {FS3, 1, 2}, {CS5, 1, 2}, {FS3, 3, 2}, {FS3, 1, 1}, {R, 1, 0}, {CS3, 1, 2},
-      {GS4, 1, 2}, {CS3, 3, 2}, {CS3, 1, 1}, {R, 1, 0}, {B2, 1, 2}, {FS4, 1, 2},
-      {B2, 3, 2}, {B2, 1, 1}, {R, 1, 0}, {CS3, 1, 2}, {GS4, 1, 2}, {CS3, 3, 2},
-      {CS3, 1, 1}, {R, 1, 0}, {E3, 1, 2}, {B4, 1, 2}, {E3, 3, 2}, {E3, 1, 1},
-      {R, 1, 0}, {FS3, 1, 2}, {CS5, 1, 2}, {FS3, 3, 2}, {FS3, 1, 1}, {R, 1, 0},
-      {GS3, 1, 2}, {DS5, 1, 2}, {GS3, 3, 2}, {GS3, 1, 1}, {R, 1, 0}, {B3, 1, 2},
-      {FS5, 1, 2}, {B3, 3, 2}, {B3, 1, 1}, {R, 1, 0}, {CS4, 1, 2}, {GS5, 1, 2},
-      {CS4, 3, 2}, {CS4, 1, 1}, {R, 1, 0}, {E4, 1, 2}, {B5, 1, 2}, {E4, 3, 2},
-      {E4, 1, 1}, {R, 1, 0}, {B3, 1, 2}, {FS5, 1, 2}, {B3, 3, 2}, {B3, 1, 1},
-      {R, 1, 0}, {AS3, 1, 2}, {F5, 1, 2}, {AS3, 3, 2}, {AS3, 1, 1}, {R, 1, 0},
-      {CS4, 1, 2}, {GS5, 1, 2}, {CS4, 3, 2}, {CS4, 1, 1}, {R, 1, 0}, {GS3, 1, 2},
-      {DS5, 1, 2}, {GS3, 3, 2}, {GS3, 1, 1}, {R, 1, 0}
-    });
-    return t;
+  private static int[][] p2Bar10() {
+    return new int[][] {
+      {302, 0, 2, 1, 0}, {359, 0, 2, 1, 0}, {452, 0, 2, 1, 0},
+      {604, 0, 2, 1, 0}, {302, 0, 2, 1, 0}, {359, 0, 2, 1, 0},
+      {452, 0, 2, 1, 0}, {604, 0, 2, 1, 0}, {302, 0, 2, 1, 0},
+      {359, 0, 2, 1, 0}, {452, 0, 1, 1, 0}, {452, 0, 1, 2, 0},
+      {604, 0, 2, 2, 0}, {302, 0, 2, 2, 0}, {359, 0, 2, 2, 0},
+      {452, 0, 2, 2, 0}, {604, 0, 2, 2, 0}, {302, 0, 2, 2, 0},
+      {359, 0, 2, 2, 0}, {452, 0, 2, 2, 0}, {604, 0, 2, 2, 0},
+      {302, 0, 2, 2, 0}, {359, 0, 2, 3, 0}, {452, 0, 2, 3, 0},
+      {604, 0, 2, 3, 0}, {302, 0, 2, 3, 0}, {359, 0, 2, 3, 0},
+      {452, 0, 2, 3, 0}, {604, 0, 2, 3, 0}, {302, 0, 2, 3, 0},
+      {359, 0, 2, 3, 0}, {452, 0, 2, 3, 0}, {604, 0, 1, 3, 0},
+      {604, 0, 1, 4, 0}, {302, 0, 2, 4, 0}, {359, 0, 2, 4, 0},
+      {452, 0, 2, 4, 0}, {604, 0, 2, 4, 0}, {302, 0, 2, 4, 0},
+      {359, 0, 2, 4, 0}, {452, 0, 2, 4, 0}, {604, 0, 2, 4, 0},
+      {302, 0, 2, 4, 0}, {359, 0, 2, 4, 0}, {452, 0, 2, 5, 0},
+      {604, 0, 2, 5, 0}, {302, 0, 2, 5, 0}, {359, 0, 2, 5, 0},
+      {452, 0, 2, 5, 0}, {604, 0, 2, 5, 0}, {302, 0, 2, 5, 0},
+      {359, 0, 2, 5, 0}, {452, 0, 2, 5, 0}, {604, 0, 2, 5, 0},
+      {302, 0, 1, 5, 0}, {302, 0, 1, 6, 0}, {359, 0, 2, 6, 0},
+      {452, 0, 2, 6, 0}, {604, 0, 2, 6, 0}
+    };
   }
 
-  private static Track p2V() {
-    Track t = new Track().withDefaults(V(3), D_V02).withDecay(SOSTENUTO);
-    t.withVolume(V(2));
-    t.addNotes(GS4, 7, FS4, 7, GS4, 7, B4, 7, CS5, 7, DS5, 7, 
-        FS5, 7, GS5, 7, B5, 7, FS5, 7, F5, 7, GS5, 7, 
-        DS5, 7, B4, 7, AS4, 7, CS5, 7);
-    return t;
+  private static int[][] p2Bar11() {
+    return new int[][] {
+      {339, 0, 2, 1, 0}, {403, 0, 2, 1, 0}, {508, 0, 2, 1, 0},
+      {678, 0, 2, 1, 0}, {339, 0, 2, 1, 0}, {403, 0, 2, 1, 0},
+      {508, 0, 2, 1, 0}, {678, 0, 2, 1, 0}, {339, 0, 2, 1, 0},
+      {403, 0, 2, 1, 0}, {508, 0, 1, 1, 0}, {508, 0, 1, 2, 0},
+      {678, 0, 2, 2, 0}, {339, 0, 2, 2, 0}, {403, 0, 2, 2, 0},
+      {508, 0, 2, 2, 0}, {678, 0, 2, 2, 0}, {339, 0, 2, 2, 0},
+      {403, 0, 2, 2, 0}, {508, 0, 2, 2, 0}, {678, 0, 2, 2, 0},
+      {339, 0, 2, 2, 0}, {403, 0, 2, 3, 0}, {508, 0, 2, 3, 0},
+      {678, 0, 2, 3, 0}, {339, 0, 2, 3, 0}, {403, 0, 2, 3, 0},
+      {508, 0, 2, 3, 0}, {678, 0, 2, 3, 0}, {339, 0, 2, 3, 0},
+      {403, 0, 2, 3, 0}, {508, 0, 2, 3, 0}, {678, 0, 1, 3, 0},
+      {678, 0, 1, 4, 0}, {339, 0, 2, 4, 0}, {403, 0, 2, 4, 0},
+      {508, 0, 2, 4, 0}, {678, 0, 2, 4, 0}, {339, 0, 2, 4, 0},
+      {403, 0, 2, 4, 0}, {508, 0, 2, 4, 0}, {678, 0, 2, 4, 0},
+      {339, 0, 2, 4, 0}, {403, 0, 2, 4, 0}, {508, 0, 2, 5, 0},
+      {678, 0, 2, 5, 0}, {339, 0, 2, 5, 0}, {403, 0, 2, 5, 0},
+      {508, 0, 2, 5, 0}, {678, 0, 2, 5, 0}, {339, 0, 2, 5, 0},
+      {403, 0, 2, 5, 0}, {508, 0, 2, 5, 0}, {678, 0, 2, 5, 0},
+      {339, 0, 1, 5, 0}, {339, 0, 1, 6, 0}, {403, 0, 2, 6, 0},
+      {508, 0, 2, 6, 0}, {678, 0, 2, 6, 0}
+    };
   }
 
-  private static Track p2W() {
-    Track t = new Track().withDefaults(V(3), D_V02).withDecay(SOSTENUTO);
-    t.addSegs(V_STEP, new int[][] {
-      {CS5, 1, 2}, {CS6, 1, 2}, {CS5, 1, 2}, {CS6, 1, 2}, {CS5, 1, 2}, {CS6, 1, 1},
-      {R, 1, 0}, {B4, 1, 2}, {B5, 1, 2}, {B4, 1, 2}, {B5, 1, 2}, {B4, 1, 2},
-      {B5, 1, 1}, {R, 1, 0}, {CS5, 1, 2}, {CS6, 1, 2}, {CS5, 1, 2}, {CS6, 1, 2},
-      {CS5, 1, 2}, {CS6, 1, 1}, {R, 1, 0}, {E5, 1, 2}, {E6, 1, 2}, {E5, 1, 2},
-      {E6, 1, 2}, {E5, 1, 2}, {E6, 1, 1}, {R, 1, 0}, {FS5, 1, 2}, {FS6, 1, 2},
-      {FS5, 1, 2}, {FS6, 1, 2}, {FS5, 1, 2}, {FS6, 1, 1}, {R, 1, 0}, {GS5, 1, 2},
-      {GS6, 1, 2}, {GS5, 1, 2}, {GS6, 1, 2}, {GS5, 1, 2}, {GS6, 1, 1}, {R, 1, 0},
-      {B5, 1, 2}, {B6, 1, 2}, {B5, 1, 2}, {B6, 1, 2}, {B5, 1, 2}, {B6, 1, 1},
-      {R, 1, 0}, {CS6, 1, 2}, {97, 1, 2}, {CS6, 1, 2}, {97, 1, 2}, {CS6, 1, 2},
-      {97, 1, 1}, {R, 1, 0}, {E6, 1, 2}, {100, 1, 2}, {E6, 1, 2}, {100, 1, 2},
-      {E6, 1, 2}, {100, 1, 1}, {R, 1, 0}, {B5, 1, 2}, {B6, 1, 2}, {B5, 1, 2},
-      {B6, 1, 2}, {B5, 1, 2}, {B6, 1, 1}, {R, 1, 0}, {AS5, 1, 2}, {AS6, 1, 2},
-      {AS5, 1, 2}, {AS6, 1, 2}, {AS5, 1, 2}, {AS6, 1, 1}, {R, 1, 0}, {CS6, 1, 2},
-      {97, 1, 2}, {CS6, 1, 2}, {97, 1, 2}, {CS6, 1, 2}, {97, 1, 1}, {R, 1, 0},
-      {GS5, 1, 2}, {GS6, 1, 2}, {GS5, 1, 2}, {GS6, 1, 2}, {GS5, 1, 2}, {GS6, 1, 1},
-      {R, 1, 0}, {E5, 1, 2}, {E6, 1, 2}, {E5, 1, 2}, {E6, 1, 2}, {E5, 1, 2},
-      {E6, 1, 1}, {R, 1, 0}, {DS5, 1, 2}, {DS6, 1, 2}, {DS5, 1, 2}, {DS6, 1, 2},
-      {DS5, 1, 2}, {DS6, 1, 1}, {R, 1, 0}, {FS5, 1, 2}, {FS6, 1, 2}, {FS5, 1, 2},
-      {FS6, 1, 2}, {FS5, 1, 2}, {FS6, 1, 1}, {R, 1, 0}
-    });
-    return t;
+  private static int[][] p2Bar28() {
+    return new int[][] {
+      {0, 0, 14, 0, 0}, {12, 6, 7, 2, 0}, {100, 0, 13, 2, 0}, {106, 1, 2, 2, 0},
+      {114, 6, 2, 2, 0}, {128, 7, 2, 2, 0}, {143, 9, 4, 2, 0},
+      {180, 11, 3, 2, 0}, {202, 6, 16, 2, 0}, {113, 0, 13, 2, 0},
+      {119, 1, 2, 2, 0}, {128, 7, 2, 2, 0}, {143, 9, 4, 2, 0},
+      {180, 11, 3, 2, 0}, {214, 13, 2, 2, 0}, {227, 6, 16, 2, 0},
+      {100, 0, 7, 2, 0}
+    };
   }
 
-  private static Track p2X() {
-    Track t = new Track().withDefaults(V(3), D_V02).withDecay(SOSTENUTO);
-    t.addSegs(V_STEP, new int[][] {
-      {GS4, 1, 2}, {GS5, 1, 2}, {GS4, 1, 2}, {GS5, 1, 2}, {GS4, 1, 2}, {GS5, 1, 1},
-      {R, 1, 0}, {FS4, 1, 2}, {FS5, 1, 2}, {FS4, 1, 2}, {FS5, 1, 2}, {FS4, 1, 2},
-      {FS5, 1, 1}, {R, 1, 0}, {GS4, 1, 2}, {GS5, 1, 2}, {GS4, 1, 2}, {GS5, 1, 2},
-      {GS4, 1, 2}, {GS5, 1, 1}, {R, 1, 0}, {B4, 1, 2}, {B5, 1, 2}, {B4, 1, 2},
-      {B5, 1, 2}, {B4, 1, 2}, {B5, 1, 1}, {R, 1, 0}, {CS5, 1, 2}, {CS6, 1, 2},
-      {CS5, 1, 2}, {CS6, 1, 2}, {CS5, 1, 2}, {CS6, 1, 1}, {R, 1, 0}, {DS5, 1, 2},
-      {DS6, 1, 2}, {DS5, 1, 2}, {DS6, 1, 2}, {DS5, 1, 2}, {DS6, 1, 1}, {R, 1, 0},
-      {FS5, 1, 2}, {FS6, 1, 2}, {FS5, 1, 2}, {FS6, 1, 2}, {FS5, 1, 2}, {FS6, 1, 1},
-      {R, 1, 0}, {GS5, 1, 2}, {GS6, 1, 2}, {GS5, 1, 2}, {GS6, 1, 2}, {GS5, 1, 2},
-      {GS6, 1, 1}, {R, 1, 0}, {B5, 1, 2}, {B6, 1, 2}, {B5, 1, 2}, {B6, 1, 2},
-      {B5, 1, 2}, {B6, 1, 1}, {R, 1, 0}, {FS5, 1, 2}, {FS6, 1, 2}, {FS5, 1, 2},
-      {FS6, 1, 2}, {FS5, 1, 2}, {FS6, 1, 1}, {R, 1, 0}, {F5, 1, 2}, {F6, 1, 2},
-      {F5, 1, 2}, {F6, 1, 2}, {F5, 1, 2}, {F6, 1, 1}, {R, 1, 0}, {GS5, 1, 2},
-      {GS6, 1, 2}, {GS5, 1, 2}, {GS6, 1, 2}, {GS5, 1, 2}, {GS6, 1, 1}, {R, 1, 0},
-      {DS5, 1, 2}, {DS6, 1, 2}, {DS5, 1, 2}, {DS6, 1, 2}, {DS5, 1, 2}, {DS6, 1, 1},
-      {R, 1, 0}, {B4, 1, 2}, {B5, 1, 2}, {B4, 1, 2}, {B5, 1, 2}, {B4, 1, 2},
-      {B5, 1, 1}, {R, 1, 0}, {AS4, 1, 2}, {AS5, 1, 2}, {AS4, 1, 2}, {AS5, 1, 2},
-      {AS4, 1, 2}, {AS5, 1, 1}, {R, 1, 0}, {CS5, 1, 2}, {CS6, 1, 2}, {CS5, 1, 2},
-      {CS6, 1, 2}, {CS5, 1, 2}, {CS6, 1, 1}, {R, 1, 0}
-    });
-    return t;
+  private static int[][] p2Bar29() {
+    return new int[][] {
+      {100, 0, 6, 2, 0}, {106, 1, 2, 2, 0}, {114, 6, 2, 2, 0},
+      {128, 7, 2, 2, 0}, {143, 9, 4, 2, 0}, {180, 11, 3, 2, 0},
+      {202, 6, 16, 2, 0}, {89, 0, 13, 2, 0}, {95, 1, 2, 2, 0},
+      {101, 6, 2, 2, 0}, {114, 6, 2, 2, 0}, {128, 7, 2, 2, 0},
+      {143, 9, 4, 2, 0}, {180, 0, 2, 2, 0}, {186, 6, 15, 2, 0},
+      {84, 0, 13, 2, 0}, {90, 0, 2, 2, 0}, {96, 5, 2, 2, 0}, {107, 7, 2, 2, 0},
+      {120, 8, 2, 2, 0}, {135, 8, 2, 2, 0}, {152, 9, 3, 2, 0},
+      {170, 6, 2, 2, 0}, {89, 0, 7, 2, 0}
+    };
   }
 
-  private static Track p2Y() {
-    Track t = new Track().withDefaults(V(3), D_V02).withDecay(SOSTENUTO);
-    t.withVolume(V(2));
-    t.addNotes(GS4, 2, FS4, 1, E4, 1, DS4, 1, D4, 1, C4, 1, 
-        FS4, 2, E4, 1, DS4, 1, CS4, 1, C4, 1, B3, 1, 
-        GS4, 2, FS4, 1, E4, 1, DS4, 1, D4, 1, C4, 1, 
-        B4, 2, A4, 1, G4, 1, F4, 1, E4, 1, D4, 1, 
-        CS5, 2, B4, 1, GS4, 1, G4, 1, F4, 1, DS4, 1, 
-        DS5, 2, C5, 1, AS4, 1, GS4, 1, FS4, 1, E4, 1, 
-        FS5, 2, DS5, 1, C5, 1, AS4, 1, GS4, 1, FS4, 1, 
-        GS5, 2, E5, 1, D5, 1, B4, 1, A4, 1, G4, 1, 
-        B5, 2, G5, 1, E5, 1, CS5, 1, AS4, 1, GS4, 1, 
-        FS5, 2, DS5, 1, C5, 1, AS4, 1, GS4, 1, FS4, 1, 
-        F5, 2, D5, 1, B4, 1, A4, 1, G4, 1, F4, 1, 
-        GS5, 2, E5, 1, D5, 1, B4, 1, A4, 1, G4, 1, 
-        DS5, 2, C5, 1, AS4, 1, GS4, 1, FS4, 1, E4, 1, 
-        B4, 2, A4, 1, G4, 1, F4, 1, E4, 1, D4, 1, 
-        AS4, 2, GS4, 1, FS4, 1, E4, 1, DS4, 1, D4, 1, 
-        CS5, 2, B4, 1, GS4, 1, G4, 1, F4, 1, DS4, 1);
-    return t;
+  private static int[][] p2Bar30() {
+    return new int[][] {
+      {89, 0, 6, 2, 0}, {95, 1, 2, 2, 0}, {101, 6, 2, 2, 0}, {114, 6, 2, 2, 0},
+      {128, 7, 2, 2, 0}, {143, 9, 4, 2, 0}, {180, 0, 2, 2, 0},
+      {186, 0, 1, 2, 0}, {100, 0, 13, 2, 0}, {106, 1, 2, 2, 0},
+      {114, 6, 2, 2, 0}, {128, 7, 2, 2, 0}, {143, 9, 4, 2, 0},
+      {180, 11, 3, 2, 0}, {202, 6, 16, 2, 0}, {113, 0, 13, 2, 0},
+      {119, 1, 2, 2, 0}, {128, 7, 2, 2, 0}, {143, 9, 4, 2, 0},
+      {180, 11, 3, 2, 0}, {214, 13, 2, 2, 0}, {227, 6, 16, 2, 0},
+      {100, 0, 7, 2, 0}
+    };
+  }
+
+  private static int[][] p2Bar32() {
+    return new int[][] {
+      {89, 0, 6, 2, 0}, {95, 1, 2, 2, 0}, {101, 6, 2, 2, 0}, {114, 6, 2, 2, 0},
+      {128, 7, 2, 2, 0}, {143, 9, 4, 2, 0}, {180, 0, 2, 2, 0},
+      {186, 0, 1, 2, 0}, {100, 0, 13, 2, 2}, {106, 1, 2, 2, 2},
+      {114, 6, 2, 2, 2}, {128, 7, 2, 2, 2}, {143, 9, 4, 2, 2},
+      {180, 11, 3, 2, 2}, {202, 6, 16, 2, 2}, {113, 0, 13, 2, 2},
+      {119, 1, 2, 2, 2}, {128, 7, 2, 2, 2}, {143, 9, 4, 2, 2},
+      {180, 11, 3, 2, 2}, {214, 13, 2, 2, 2}, {227, 6, 16, 2, 2},
+      {100, 0, 7, 2, 3}
+    };
+  }
+
+  private static int[][] p2Bar33() {
+    return new int[][] {
+      {100, 0, 6, 2, 3}, {106, 1, 2, 2, 3}, {114, 6, 2, 2, 3},
+      {128, 7, 2, 2, 3}, {143, 9, 4, 2, 3}, {180, 11, 3, 2, 3},
+      {202, 6, 16, 2, 3}, {89, 0, 13, 2, 3}, {95, 1, 2, 2, 3},
+      {101, 6, 2, 2, 3}, {114, 6, 2, 2, 3}, {128, 7, 2, 2, 3},
+      {143, 9, 4, 2, 3}, {180, 0, 2, 2, 3}, {186, 6, 15, 2, 3},
+      {84, 0, 13, 2, 0}, {90, 0, 2, 2, 0}, {96, 5, 2, 2, 0}, {107, 7, 2, 2, 0},
+      {120, 8, 2, 2, 0}, {135, 8, 2, 2, 0}, {152, 9, 3, 2, 0},
+      {170, 6, 2, 2, 0}, {89, 0, 7, 2, 3}
+    };
+  }
+
+  private static int[][] p2Bar34() {
+    return new int[][] {
+      {89, 0, 6, 2, 3}, {95, 1, 2, 2, 3}, {101, 6, 2, 2, 3}, {114, 6, 2, 2, 3},
+      {128, 7, 2, 2, 3}, {143, 9, 4, 2, 3}, {180, 0, 2, 2, 3},
+      {186, 0, 1, 2, 3}, {100, 0, 13, 2, 2}, {106, 1, 2, 2, 2},
+      {114, 6, 2, 2, 2}, {128, 7, 2, 2, 2}, {143, 9, 4, 2, 2},
+      {180, 11, 3, 2, 2}, {202, 6, 16, 2, 2}, {113, 0, 13, 2, 2},
+      {119, 1, 2, 2, 2}, {128, 7, 2, 2, 2}, {143, 9, 4, 2, 2},
+      {180, 11, 3, 2, 2}, {214, 13, 2, 2, 2}, {227, 6, 16, 2, 2},
+      {100, 0, 7, 2, 3}
+    };
+  }
+
+  private static int[][] p2Bar36() {
+    return new int[][] {
+      {89, 0, 6, 2, 3}, {95, 1, 2, 2, 3}, {101, 6, 2, 2, 3}, {114, 6, 2, 2, 3},
+      {128, 7, 2, 2, 3}, {143, 9, 4, 2, 3}, {180, 0, 2, 2, 3},
+      {186, 0, 1, 2, 3}, {809, 0, 5, 2, 2}, {809, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {907, 0, 5, 2, 2}, {907, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {809, 0, 5, 2, 2},
+      {809, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {680, 0, 5, 2, 2}, {680, 0, 1, 1, 2},
+      {0, 0, 1, 0, 0}, {606, 0, 5, 2, 2}, {606, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {540, 0, 5, 2, 2}, {540, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {454, 0, 5, 2, 2},
+      {454, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {405, 0, 5, 2, 2}, {405, 0, 1, 1, 2},
+      {0, 0, 1, 0, 0}, {341, 0, 5, 2, 2}, {341, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {454, 0, 5, 2, 2}, {454, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {481, 0, 5, 2, 2},
+      {481, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {405, 0, 5, 2, 2}, {405, 0, 1, 1, 2},
+      {0, 0, 1, 0, 0}, {540, 0, 5, 2, 2}, {540, 0, 1, 1, 2}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar37() {
+    return new int[][] {
+      {680, 0, 5, 2, 2}, {680, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {721, 0, 5, 2, 2},
+      {721, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {606, 0, 5, 2, 2}, {606, 0, 1, 1, 2},
+      {0, 0, 1, 0, 0}, {809, 0, 5, 2, 2}, {809, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {907, 0, 5, 2, 2}, {907, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {809, 0, 5, 2, 2},
+      {809, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {680, 0, 5, 2, 2}, {680, 0, 1, 1, 2},
+      {0, 0, 1, 0, 0}, {606, 0, 5, 2, 2}, {606, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {540, 0, 5, 2, 2}, {540, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {454, 0, 5, 2, 2},
+      {454, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {405, 0, 5, 2, 2}, {405, 0, 1, 1, 2},
+      {0, 0, 1, 0, 0}, {341, 0, 5, 2, 2}, {341, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {454, 0, 5, 2, 2}, {454, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {481, 0, 5, 2, 2},
+      {481, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {405, 0, 5, 2, 2}, {405, 0, 1, 1, 2},
+      {0, 0, 1, 0, 0}, {540, 0, 5, 2, 2}, {540, 0, 1, 1, 2}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar38() {
+    return new int[][] {
+      {680, 0, 5, 2, 2}, {680, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {721, 0, 5, 2, 2},
+      {721, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {606, 0, 5, 2, 2}, {606, 0, 1, 1, 2},
+      {0, 0, 1, 0, 0}, {809, 0, 1, 2, 2}, {271, 0, 1, 2, 2}, {810, 0, 3, 2, 2},
+      {810, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {907, 0, 1, 2, 2}, {304, 0, 1, 2, 2},
+      {908, 0, 3, 2, 2}, {908, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {809, 0, 1, 2, 2},
+      {271, 0, 1, 2, 2}, {810, 0, 3, 2, 2}, {810, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {680, 0, 1, 2, 2}, {228, 0, 1, 2, 2}, {681, 0, 3, 2, 2},
+      {681, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {606, 0, 1, 2, 2}, {203, 0, 1, 2, 2},
+      {607, 0, 3, 2, 2}, {607, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {540, 0, 1, 2, 2},
+      {181, 0, 1, 2, 2}, {541, 0, 3, 2, 2}, {541, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {454, 0, 1, 2, 2}, {153, 0, 1, 2, 2}, {455, 0, 3, 2, 2},
+      {455, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {405, 0, 1, 2, 2}, {136, 0, 1, 2, 2},
+      {406, 0, 3, 2, 2}, {406, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {341, 0, 1, 2, 2},
+      {115, 0, 1, 2, 2}, {342, 0, 3, 2, 2}, {342, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {454, 0, 1, 2, 2}, {153, 0, 1, 2, 2}, {455, 0, 3, 2, 2},
+      {455, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {481, 0, 1, 2, 2}, {162, 0, 1, 2, 2},
+      {482, 0, 3, 2, 2}, {482, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {405, 0, 1, 2, 2},
+      {136, 0, 1, 2, 2}, {406, 0, 3, 2, 2}, {406, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {540, 0, 1, 2, 2}, {181, 0, 1, 2, 2}, {541, 0, 3, 2, 2},
+      {541, 0, 1, 1, 2}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar39() {
+    return new int[][] {
+      {680, 0, 1, 2, 2}, {228, 0, 1, 2, 2}, {681, 0, 3, 2, 2},
+      {681, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {721, 0, 1, 2, 2}, {241, 0, 1, 2, 2},
+      {722, 0, 3, 2, 2}, {722, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {606, 0, 1, 2, 2},
+      {203, 0, 1, 2, 2}, {607, 0, 3, 2, 2}, {607, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {809, 0, 1, 2, 2}, {271, 0, 1, 2, 2}, {810, 0, 3, 2, 2},
+      {810, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {907, 0, 1, 2, 2}, {304, 0, 1, 2, 2},
+      {908, 0, 3, 2, 2}, {908, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {809, 0, 1, 2, 2},
+      {271, 0, 1, 2, 2}, {810, 0, 3, 2, 2}, {810, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {680, 0, 1, 2, 2}, {228, 0, 1, 2, 2}, {681, 0, 3, 2, 2},
+      {681, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {606, 0, 1, 2, 2}, {203, 0, 1, 2, 2},
+      {607, 0, 3, 2, 2}, {607, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {540, 0, 1, 2, 2},
+      {181, 0, 1, 2, 2}, {541, 0, 3, 2, 2}, {541, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {454, 0, 1, 2, 2}, {153, 0, 1, 2, 2}, {455, 0, 3, 2, 2},
+      {455, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {405, 0, 1, 2, 2}, {136, 0, 1, 2, 2},
+      {406, 0, 3, 2, 2}, {406, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {341, 0, 1, 2, 2},
+      {115, 0, 1, 2, 2}, {342, 0, 3, 2, 2}, {342, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {454, 0, 1, 2, 2}, {153, 0, 1, 2, 2}, {455, 0, 3, 2, 2},
+      {455, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {481, 0, 1, 2, 2}, {162, 0, 1, 2, 2},
+      {482, 0, 3, 2, 2}, {482, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {405, 0, 1, 2, 2},
+      {136, 0, 1, 2, 2}, {406, 0, 3, 2, 2}, {406, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {540, 0, 1, 2, 2}, {181, 0, 1, 2, 2}, {541, 0, 3, 2, 2},
+      {541, 0, 1, 1, 2}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar40() {
+    return new int[][] {
+      {269, 0, 7, 2, 2}, {302, 0, 7, 2, 2}, {269, 0, 7, 2, 2},
+      {226, 0, 7, 2, 2}, {201, 0, 7, 2, 2}, {179, 0, 7, 2, 2},
+      {151, 0, 7, 2, 2}, {134, 0, 7, 2, 2}, {113, 0, 7, 2, 2},
+      {151, 0, 7, 2, 2}, {160, 0, 7, 2, 2}, {134, 0, 7, 2, 2},
+      {179, 0, 7, 2, 2}, {226, 0, 7, 2, 2}, {239, 0, 7, 2, 2},
+      {201, 0, 7, 2, 2}
+    };
+  }
+
+  private static int[][] p2Bar42() {
+    return new int[][] {
+      {201, 0, 1, 2, 2}, {100, 0, 1, 2, 2}, {202, 0, 1, 2, 2},
+      {100, 0, 1, 2, 2}, {202, 0, 1, 2, 2}, {100, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {226, 0, 1, 2, 2}, {113, 0, 1, 2, 2}, {227, 0, 1, 2, 2},
+      {113, 0, 1, 2, 2}, {227, 0, 1, 2, 2}, {113, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {201, 0, 1, 2, 2}, {100, 0, 1, 2, 2}, {202, 0, 1, 2, 2},
+      {100, 0, 1, 2, 2}, {202, 0, 1, 2, 2}, {100, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {169, 0, 1, 2, 2}, {84, 0, 1, 2, 2}, {170, 0, 1, 2, 2}, {84, 0, 1, 2, 2},
+      {170, 0, 1, 2, 2}, {84, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {151, 0, 1, 2, 2},
+      {75, 0, 1, 2, 2}, {152, 0, 1, 2, 2}, {75, 0, 1, 2, 2}, {152, 0, 1, 2, 2},
+      {75, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {134, 0, 1, 2, 2}, {67, 0, 1, 2, 2},
+      {135, 0, 1, 2, 2}, {67, 0, 1, 2, 2}, {135, 0, 1, 2, 2}, {67, 0, 1, 1, 2},
+      {0, 0, 1, 0, 0}, {113, 0, 1, 2, 2}, {56, 0, 1, 2, 2}, {114, 0, 1, 2, 2},
+      {56, 0, 1, 2, 2}, {114, 0, 1, 2, 2}, {56, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {100, 0, 1, 2, 2}, {50, 0, 1, 2, 2}, {101, 0, 1, 2, 2}, {50, 0, 1, 2, 2},
+      {101, 0, 1, 2, 2}, {50, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {84, 0, 1, 2, 2},
+      {42, 0, 1, 2, 2}, {85, 0, 1, 2, 2}, {42, 0, 1, 2, 2}, {85, 0, 1, 2, 2},
+      {42, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {113, 0, 1, 2, 2}, {56, 0, 1, 2, 2},
+      {114, 0, 1, 2, 2}, {56, 0, 1, 2, 2}, {114, 0, 1, 2, 2}, {56, 0, 1, 1, 2},
+      {0, 0, 1, 0, 0}, {119, 0, 1, 2, 2}, {59, 0, 1, 2, 2}, {120, 0, 1, 2, 2},
+      {59, 0, 1, 2, 2}, {120, 0, 1, 2, 2}, {59, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {100, 0, 1, 2, 2}, {50, 0, 1, 2, 2}, {101, 0, 1, 2, 2}, {50, 0, 1, 2, 2},
+      {101, 0, 1, 2, 2}, {50, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {134, 0, 1, 2, 2},
+      {67, 0, 1, 2, 2}, {135, 0, 1, 2, 2}, {67, 0, 1, 2, 2}, {135, 0, 1, 2, 2},
+      {67, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {169, 0, 1, 2, 2}, {84, 0, 1, 2, 2},
+      {170, 0, 1, 2, 2}, {84, 0, 1, 2, 2}, {170, 0, 1, 2, 2}, {84, 0, 1, 1, 2},
+      {0, 0, 1, 0, 0}, {179, 0, 1, 2, 2}, {89, 0, 1, 2, 2}, {180, 0, 1, 2, 2},
+      {89, 0, 1, 2, 2}, {180, 0, 1, 2, 2}, {89, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {151, 0, 1, 2, 2}, {75, 0, 1, 2, 2}, {152, 0, 1, 2, 2}, {75, 0, 1, 2, 2},
+      {152, 0, 1, 2, 2}, {75, 0, 1, 1, 2}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar44() {
+    return new int[][] {
+      {269, 0, 1, 2, 2}, {134, 0, 1, 2, 2}, {270, 0, 1, 2, 2},
+      {134, 0, 1, 2, 2}, {270, 0, 1, 2, 2}, {134, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {302, 0, 1, 2, 2}, {151, 0, 1, 2, 2}, {303, 0, 1, 2, 2},
+      {151, 0, 1, 2, 2}, {303, 0, 1, 2, 2}, {151, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {269, 0, 1, 2, 2}, {134, 0, 1, 2, 2}, {270, 0, 1, 2, 2},
+      {134, 0, 1, 2, 2}, {270, 0, 1, 2, 2}, {134, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {226, 0, 1, 2, 2}, {113, 0, 1, 2, 2}, {227, 0, 1, 2, 2},
+      {113, 0, 1, 2, 2}, {227, 0, 1, 2, 2}, {113, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {201, 0, 1, 2, 2}, {100, 0, 1, 2, 2}, {202, 0, 1, 2, 2},
+      {100, 0, 1, 2, 2}, {202, 0, 1, 2, 2}, {100, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {179, 0, 1, 2, 2}, {89, 0, 1, 2, 2}, {180, 0, 1, 2, 2}, {89, 0, 1, 2, 2},
+      {180, 0, 1, 2, 2}, {89, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {151, 0, 1, 2, 2},
+      {75, 0, 1, 2, 2}, {152, 0, 1, 2, 2}, {75, 0, 1, 2, 2}, {152, 0, 1, 2, 2},
+      {75, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {134, 0, 1, 2, 2}, {67, 0, 1, 2, 2},
+      {135, 0, 1, 2, 2}, {67, 0, 1, 2, 2}, {135, 0, 1, 2, 2}, {67, 0, 1, 1, 2},
+      {0, 0, 1, 0, 0}, {113, 0, 1, 2, 2}, {56, 0, 1, 2, 2}, {114, 0, 1, 2, 2},
+      {56, 0, 1, 2, 2}, {114, 0, 1, 2, 2}, {56, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {151, 0, 1, 2, 2}, {75, 0, 1, 2, 2}, {152, 0, 1, 2, 2}, {75, 0, 1, 2, 2},
+      {152, 0, 1, 2, 2}, {75, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {160, 0, 1, 2, 2},
+      {80, 0, 1, 2, 2}, {161, 0, 1, 2, 2}, {80, 0, 1, 2, 2}, {161, 0, 1, 2, 2},
+      {80, 0, 1, 1, 2}, {0, 0, 1, 0, 0}, {134, 0, 1, 2, 2}, {67, 0, 1, 2, 2},
+      {135, 0, 1, 2, 2}, {67, 0, 1, 2, 2}, {135, 0, 1, 2, 2}, {67, 0, 1, 1, 2},
+      {0, 0, 1, 0, 0}, {179, 0, 1, 2, 2}, {89, 0, 1, 2, 2}, {180, 0, 1, 2, 2},
+      {89, 0, 1, 2, 2}, {180, 0, 1, 2, 2}, {89, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {226, 0, 1, 2, 2}, {113, 0, 1, 2, 2}, {227, 0, 1, 2, 2},
+      {113, 0, 1, 2, 2}, {227, 0, 1, 2, 2}, {113, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {239, 0, 1, 2, 2}, {119, 0, 1, 2, 2}, {240, 0, 1, 2, 2},
+      {119, 0, 1, 2, 2}, {240, 0, 1, 2, 2}, {119, 0, 1, 1, 2}, {0, 0, 1, 0, 0},
+      {201, 0, 1, 2, 2}, {100, 0, 1, 2, 2}, {202, 0, 1, 2, 2},
+      {100, 0, 1, 2, 2}, {202, 0, 1, 2, 2}, {100, 0, 1, 1, 2}, {0, 0, 1, 0, 0}
+    };
+  }
+
+  private static int[][] p2Bar46() {
+    return new int[][] {
+      {269, 0, 2, 2, 2}, {299, 30, 5, 2, 2}, {302, 0, 2, 2, 2},
+      {332, 30, 5, 2, 2}, {269, 0, 2, 2, 2}, {299, 30, 5, 2, 2},
+      {226, 0, 2, 2, 2}, {256, 30, 5, 2, 2}, {201, 0, 2, 2, 2},
+      {231, 30, 5, 2, 2}, {179, 0, 2, 2, 2}, {209, 30, 5, 2, 2},
+      {151, 0, 2, 2, 2}, {181, 30, 5, 2, 2}, {134, 0, 2, 2, 2},
+      {164, 30, 5, 2, 2}, {113, 0, 2, 2, 2}, {143, 30, 5, 2, 2},
+      {151, 0, 2, 2, 2}, {181, 30, 5, 2, 2}, {160, 0, 2, 2, 2},
+      {190, 30, 5, 2, 2}, {134, 0, 2, 2, 2}, {164, 30, 5, 2, 2},
+      {179, 0, 2, 2, 2}, {209, 30, 5, 2, 2}, {226, 0, 2, 2, 2},
+      {256, 30, 5, 2, 2}, {239, 0, 2, 2, 2}, {269, 30, 5, 2, 2},
+      {201, 0, 2, 2, 2}, {231, 30, 5, 2, 2}
+    };
   }
 
   /* ==================== BASS (triangle) ==================== */
-  // NSFImport names triangle periods with the pulse table, so the triangle
-  // transfers at label+0 (the Flash Man proof)  these pitches are the
-  // capture's labels verbatim. The 5-frame dives ARE the kick drum; the
-  // bass notes live between them. One channel, two instruments.
+  // The 5-frame dives are the kick drum. The bass notes live between them.
+  // One channel, two instruments.
 
   @Override
   public Track getBass() {
@@ -1224,6 +1172,10 @@ public class SilverSurferSong implements ChiptuneSong {
     for (int i = 0; i < 4; i++) {
       t.addNotes(trCloseF());                 // bars 44-47
     }
+    t.addNotes(trIntroA());                   // cascade again, loop pass
+    t.addNotes(trIntroB());
+    t.addNotes(trIntroA());
+    t.addNotes(trIntroB());
     return t;
   }
 
@@ -1295,9137 +1247,92 @@ public class SilverSurferSong implements ChiptuneSong {
   }
 
   /* ==================== DRUMS (noise) ==================== */
-  // Regenerated from title.txt by FamiTrackerTextConverter --noise-raw: the
-  // authentic 2A03 noise channel, clocked at the capture's real NES period
-  // indices (NZ0 = brightest hiss ... NZ15 = darkest rumble) instead of our
-  // synthesized KICK/SNARE/HIHAT kit. Follin paints the whole kit himself in
-  // the volume column -- the period-9 hat (NZ9) pumps a v5->v0 decay staircase
-  // every beat, the NZ12/NZ13 "chik" pairs are the snare, and bar 0 is the
-  // 15-step waterfall roar (NZ14->NZ0) that launches the song. Because the
-  // envelope IS the volume column, the track runs withDecay(SOSTENUTO) --
-  // layering NOISE_DECAY on top would double-fade every painted tail. Volumes
-  // stay on the song's own V() scale so the capture's pulse/noise balance
-  // survives. Twelve notes fall on 256-frame pattern seams where the converter
-  // reset volume to full (v15); on hardware the level persisted across the
-  // seam, so they read as V(5). getDrums + noiBar## are the converter's
-  // bar-sectioned output, retargeted onto V() -- hand-tune by ear from here.
-  // The noise channel is dense (constant period-9 ticks) and our APU mixer
-  // gives it more presence than the sparse pulse attacks, so at the capture's
-  // own levels it swamps the melody. This trims the whole channel's volume
-  // register against the pulses -- the one knob for noise-vs-melody balance
-  // (1.0 = the capture's raw levels; lower = quieter noise).
-  private static final double DRUM_SCALE = 0.7;
+  // Rows are {period index, frames, volume}. NZ0 is the brightest hiss and
+  // NZ15 is the darkest rumble.
 
   @Override
   public Track getDrums() {
-    Track t = new Track().withDefaults(V(4), 0.5).withDecay(SOSTENUTO);
-    noiBar00(t);
-    noiBar01(t);
-    noiBar02(t);
-    noiBar03(t);
-    noiBar04(t);
-    noiBar05(t);
-    noiBar06(t);
-    noiBar07(t);
-    noiBar08(t);
-    noiBar09(t);
-    noiBar10(t);
-    noiBar11(t);
-    noiBar12(t);
-    noiBar13(t);
-    noiBar14(t);
-    noiBar15(t);
-    noiBar16(t);
-    noiBar17(t);
-    noiBar18(t);
-    noiBar19(t);
-    noiBar20(t);
-    noiBar21(t);
-    noiBar22(t);
-    noiBar23(t);
-    noiBar24(t);
-    noiBar25(t);
-    noiBar26(t);
-    noiBar27(t);
-    noiBar28(t);
-    noiBar29(t);
-    noiBar30(t);
-    noiBar31(t);
-    noiBar32(t);
-    noiBar33(t);
-    noiBar34(t);
-    noiBar35(t);
-    noiBar36(t);
-    noiBar37(t);
-    noiBar38(t);
-    noiBar39(t);
-    noiBar40(t);
-    noiBar41(t);
-    noiBar42(t);
-    noiBar43(t);
-    noiBar44(t);
-    noiBar45(t);
-    noiBar46(t);
-    noiBar47(t);
-    noiBar48(t);
-    t.scaleVolume(DRUM_SCALE);   // trim the whole noise channel vs the pulses
+    Track t = new Track().withDecay(SOSTENUTO);
+    segs(t, noiHead());                       // sweep from bright to dark
+    for (int i = 0; i < 20; i++) {            // bars 0-39
+      segs(t, noiBar00());
+      segs(t, noiBar01());
+    }
+    for (int i = 0; i < 4; i++) {            // bars 40-43
+      segs(t, noiBar40());
+    }
+    for (int i = 0; i < 4; i++) {            // bars 44-47
+      segs(t, noiBar44());
+    }
+    for (int i = 0; i < 2; i++) {            // cascade again, loop pass
+      segs(t, noiBar00());
+      segs(t, noiBar01());
+    }
     return t;
   }
 
-  private static void noiBar00(Track t) {   // bar 0
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(   // reversed to fall high->low, like the original's head sweep
-        NZ0, 7 /* noise 0 */,
-        NZ1, 7 /* noise 1 */,
-        NZ2, 7 /* noise 2 */,
-        NZ3, 7 /* noise 3 */,
-        NZ4, 7 /* noise 4 */,
-        NZ5, 7 /* noise 5 */,
-        NZ6, 7 /* noise 6 */,
-        NZ7, 7 /* noise 7 */,
-        NZ8, 7 /* noise 8 */,
-        NZ9, 7 /* noise 9 */,
-        NZ10, 7 /* noise A */,
-        NZ11, 7 /* noise B */,
-        NZ12, 7 /* noise C */,
-        NZ13, 7 /* noise D */,
-        NZ14, 14 /* noise E */
-    );
+  private static int[][] noiHead() {
+    return new int[][] {
+      {NZ1, 7, 4}, {NZ2, 7, 4}, {NZ3, 7, 4}, {NZ4, 7, 4}, {NZ5, 7, 4},
+      {NZ6, 7, 4}, {NZ7, 7, 4}, {NZ8, 7, 4}, {NZ9, 7, 4}, {NZ10, 7, 4},
+      {NZ11, 7, 4}, {NZ12, 7, 4}, {NZ13, 7, 4}, {NZ14, 7, 4}, {NZ15, 14, 4}
+    };
   }
 
-  private static void noiBar01(Track t) {   // bar 1
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
+  private static int[][] noiBar00() {
+    return new int[][] {
+      {NZ6, 1, 5}, {R, 6, 0}, {NZ3, 1, 4}, {NZ2, 1, 4}, {NZ2, 1, 3},
+      {NZ2, 1, 2}, {NZ2, 1, 1}, {R, 2, 0}, {NZ3, 1, 4}, {NZ2, 3, 4},
+      {NZ2, 4, 3}, {NZ2, 4, 2}, {NZ2, 2, 1}, {NZ6, 1, 5}, {NZ5, 1, 3},
+      {NZ6, 1, 3}, {NZ6, 1, 4}, {NZ6, 2, 3}, {NZ6, 2, 2}, {NZ6, 3, 1},
+      {R, 3, 0}, {NZ3, 1, 4}, {NZ2, 3, 4}, {NZ2, 4, 3}, {NZ2, 4, 2},
+      {NZ2, 2, 1}, {NZ6, 1, 5}, {R, 6, 0}, {NZ3, 1, 4}, {NZ2, 1, 4},
+      {NZ2, 1, 3}, {NZ2, 1, 2}, {NZ2, 1, 1}, {R, 2, 0}, {NZ3, 1, 4},
+      {NZ2, 3, 4}, {NZ2, 4, 3}, {NZ2, 4, 2}, {NZ2, 2, 1}, {NZ6, 1, 5},
+      {NZ5, 1, 3}, {NZ6, 1, 3}, {NZ6, 1, 4}, {NZ6, 2, 3}, {NZ6, 2, 2},
+      {NZ6, 3, 1}, {R, 3, 0}, {NZ3, 1, 4}, {NZ2, 3, 4}, {NZ2, 3, 3},
+      {NZ6, 1, 3}, {NZ6, 1, 4}, {NZ6, 2, 3}, {NZ6, 2, 2}, {NZ6, 1, 1}
+    };
   }
 
-  private static void noiBar02(Track t) {   // bar 2
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
+  private static int[][] noiBar01() {
+    return new int[][] {
+      {NZ6, 1, 5}, {R, 6, 0}, {NZ6, 1, 3}, {NZ6, 1, 4}, {NZ6, 2, 3},
+      {NZ6, 2, 2}, {NZ6, 1, 1}, {NZ3, 1, 4}, {NZ2, 3, 4}, {NZ2, 4, 3},
+      {NZ2, 4, 2}, {NZ2, 2, 1}, {NZ6, 1, 5}, {NZ5, 1, 3}, {NZ6, 1, 3},
+      {NZ6, 1, 4}, {NZ6, 2, 3}, {NZ6, 2, 2}, {NZ6, 3, 1}, {R, 3, 0},
+      {NZ3, 1, 4}, {NZ2, 3, 4}, {NZ2, 3, 3}, {NZ5, 1, 3}, {NZ6, 1, 3},
+      {NZ6, 1, 4}, {NZ6, 2, 3}, {NZ6, 2, 2}, {NZ6, 1, 5}, {R, 6, 0},
+      {NZ3, 1, 4}, {NZ2, 1, 4}, {NZ2, 1, 3}, {NZ2, 1, 2}, {NZ2, 1, 1},
+      {R, 2, 0}, {NZ6, 1, 3}, {NZ6, 1, 4}, {NZ6, 2, 3}, {NZ6, 2, 2},
+      {NZ6, 3, 1}, {R, 5, 0}, {NZ5, 1, 3}, {NZ6, 1, 3}, {NZ6, 1, 4},
+      {NZ6, 2, 3}, {NZ6, 2, 2}, {NZ6, 3, 1}, {R, 4, 0}, {NZ6, 1, 3},
+      {NZ6, 1, 4}, {NZ6, 2, 3}, {NZ6, 2, 2}, {NZ6, 1, 1}, {NZ6, 1, 3},
+      {NZ6, 1, 4}, {NZ6, 2, 3}, {NZ6, 2, 2}, {NZ6, 1, 1}
+    };
   }
 
-  private static void noiBar03(Track t) {   // bar 3
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
+  private static int[][] noiBar40() {
+    return new int[][] {
+      {NZ6, 1, 5}, {R, 27, 0}, {NZ5, 1, 3}, {NZ6, 1, 3}, {NZ6, 1, 4},
+      {NZ6, 2, 3}, {NZ6, 2, 2}, {NZ6, 3, 1}, {R, 18, 0}, {NZ6, 1, 5},
+      {R, 27, 0}, {NZ5, 1, 3}, {NZ6, 1, 3}, {NZ6, 1, 4}, {NZ6, 2, 3},
+      {NZ6, 2, 2}, {NZ6, 3, 1}, {R, 18, 0}
+    };
   }
 
-  private static void noiBar04(Track t) {   // bar 4
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar05(Track t) {   // bar 5
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar06(Track t) {   // bar 6
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column F
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar07(Track t) {   // bar 7
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar08(Track t) {   // bar 8
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar09(Track t) {   // bar 9
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column F
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar10(Track t) {   // bar 10
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar11(Track t) {   // bar 11
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column F
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar12(Track t) {   // bar 12
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar13(Track t) {   // bar 13
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column F
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar14(Track t) {   // bar 14
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar15(Track t) {   // bar 15
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar16(Track t) {   // bar 16
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar17(Track t) {   // bar 17
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar18(Track t) {   // bar 18
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar19(Track t) {   // bar 19
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar20(Track t) {   // bar 20
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar21(Track t) {   // bar 21
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar22(Track t) {   // bar 22
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column F
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar23(Track t) {   // bar 23
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar24(Track t) {   // bar 24
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar25(Track t) {   // bar 25
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column F
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar26(Track t) {   // bar 26
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar27(Track t) {   // bar 27
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column F
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar28(Track t) {   // bar 28
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar29(Track t) {   // bar 29
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column F
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar30(Track t) {   // bar 30
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar31(Track t) {   // bar 31
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar32(Track t) {   // bar 32
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar33(Track t) {   // bar 33
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar34(Track t) {   // bar 34
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar35(Track t) {   // bar 35
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar36(Track t) {   // bar 36
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar37(Track t) {   // bar 37
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar38(Track t) {   // bar 38
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column F
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar39(Track t) {   // bar 39
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar40(Track t) {   // bar 40
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ13, 6 /* noise D */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 1 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 5 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar41(Track t) {   // bar 41
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 15 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column F
-    t.addNotes(
-        NZ9, 12 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 18 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 27 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 18 /* noise 9 */
-    );
-  }
-
-  private static void noiBar42(Track t) {   // bar 42
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 27 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 18 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 27 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 18 /* noise 9 */
-    );
-  }
-
-  private static void noiBar43(Track t) {   // bar 43
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 27 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 10 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column F
-    t.addNotes(
-        NZ9, 8 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 27 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 18 /* noise 9 */
-    );
-  }
-
-  private static void noiBar44(Track t) {   // bar 44
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 27 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 18 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 27 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 18 /* noise 9 */
-    );
-  }
-
-  private static void noiBar45(Track t) {   // bar 45
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 11 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 11 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(5));   // volume column F
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar46(Track t) {   // bar 46
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 11 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 11 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar47(Track t) {   // bar 47
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 11 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 11 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-  }
-
-  private static void noiBar48(Track t) {   // bar 48
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 11 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(5));   // volume column 5
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 11 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ13, 4 /* noise D */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ13, 2 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ10, 1 /* noise A */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 3 /* noise 9 */
-    );
-    t.withVolume(V(0));   // volume column 0
-    t.addNotes(
-        NZ9, 4 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ12, 1 /* noise C */,
-        NZ13, 3 /* noise D */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ13, 3 /* noise D */,
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(4));   // volume column 4
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
-    t.withVolume(V(3));   // volume column 3
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(2));   // volume column 2
-    t.addNotes(
-        NZ9, 2 /* noise 9 */
-    );
-    t.withVolume(V(1));   // volume column 1
-    t.addNotes(
-        NZ9, 1 /* noise 9 */
-    );
+  private static int[][] noiBar44() {
+    return new int[][] {
+      {NZ6, 1, 5}, {NZ6, 1, 2}, {NZ6, 1, 1}, {R, 11, 0}, {NZ3, 1, 4},
+      {NZ2, 3, 4}, {NZ2, 4, 3}, {NZ2, 4, 2}, {NZ2, 2, 1}, {NZ5, 1, 3},
+      {NZ6, 1, 3}, {NZ6, 1, 4}, {NZ6, 2, 3}, {NZ6, 2, 2}, {NZ6, 3, 1},
+      {R, 4, 0}, {NZ3, 1, 4}, {NZ2, 3, 4}, {NZ2, 3, 3}, {NZ6, 1, 3},
+      {NZ6, 1, 4}, {NZ6, 2, 3}, {NZ6, 2, 2}, {NZ6, 1, 1}, {NZ6, 1, 5},
+      {NZ6, 1, 2}, {NZ6, 1, 1}, {R, 11, 0}, {NZ3, 1, 4}, {NZ2, 3, 4},
+      {NZ2, 4, 3}, {NZ2, 4, 2}, {NZ2, 2, 1}, {NZ5, 1, 3}, {NZ6, 1, 3},
+      {NZ6, 1, 4}, {NZ6, 2, 3}, {NZ6, 2, 2}, {NZ6, 3, 1}, {R, 4, 0},
+      {NZ3, 1, 4}, {NZ2, 3, 4}, {NZ2, 3, 3}, {NZ6, 1, 3}, {NZ6, 1, 4},
+      {NZ6, 2, 3}, {NZ6, 2, 2}, {NZ6, 1, 1}
+    };
   }
 }
