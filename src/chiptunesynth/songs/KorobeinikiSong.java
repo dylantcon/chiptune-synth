@@ -1,6 +1,7 @@
 package chiptunesynth.songs;
 
 import chiptunesynth.ChiptuneSong;
+import chiptunesynth.Note;
 import chiptunesynth.Track;
 
 /**
@@ -11,7 +12,11 @@ import chiptunesynth.Track;
  * driver ticks at about 60 Hz and its length table is 3, 6, 12, 24, 48, 96
  * frames, which is exactly our T, S, E, Q, H, W. So every duration is 1:1.
  *
- * FORM: A A B, 8 bars each, 24 bars in total. The B theme has two halves. The
+ * The song has two passes. The first pass is the Game Boy version, note for
+ * note. The second pass keeps the melody, the counter-melody and the bass, and
+ * adds things that the Game Boy cannot do well (see NES PASS below).
+ *
+ * FORM OF ONE PASS: A A B, 8 bars each, 24 bars in total. The B theme has two halves. The
  * first half rests on GS3. The second half climbs to A4 and stops on GS4, and
  * that is the turnaround back to the A theme.
  *
@@ -22,6 +27,13 @@ import chiptunesynth.Track;
  * ARTICULATION: in the A theme every note starts at full level and fades out,
  * so repeated notes are heard as separate plucks. The B theme has no fade, so
  * its long notes sing.
+ *
+ * NES PASS: a Game Boy pulse must restart its note to change its volume
+ * envelope, but a 2A03 driver can write a new volume and duty on every frame.
+ * The second pass uses that. Each lead note has a bright 25% attack and then a
+ * round 50% body that sustains. The B theme moves up an octave, over a fast
+ * chord arpeggio that swells in every bar. A kick and a snare join the tick,
+ * and chromatic runs lead into the next section.
  *
  * @author dylan
  */
@@ -53,6 +65,18 @@ public class KorobeinikiSong implements ChiptuneSong {
 
   private static final int BARS = 24;
 
+  /* === NES PASS === */
+  private static final int ATTACK_FRAMES = 2;
+  private static final double BRIGHT = 0.25;
+  private static final double BODY_LEVEL = 0.75;    // body against attack
+  private static final double BODY_DECAY = 1.0;     // slow, so the note holds
+
+  private static final double WASH_DUTY = 0.125;
+  private static final int WASH_NOTE_FRAMES = 2;
+  private static final int WASH_PEAK_STEPS = 4;
+
+  private static final double SNARE_VOL = 0.55;
+
   // decay rate that fades a note from this volume to silence at this pace
   private static double fade(int steps, int pace) {
     return GB_ENVELOPE_HZ / (steps * pace);
@@ -71,8 +95,9 @@ public class KorobeinikiSong implements ChiptuneSong {
 
   /* === LEAD (pulse 1) === */
 
-  private static Track leadA() {
-    return pluckVoice(LEAD_A_STEPS, LEAD_A_PACE).addNotes(
+  // the last quarter note of bar 8 is a rest, or a run into the next section
+  private static Track leadA(boolean runOut) {
+    Track t = pluckVoice(LEAD_A_STEPS, LEAD_A_PACE).addNotes(
         E5, Q, B4, E, C5, E, D5, Q, C5, E, B4, E,   // bar 1  E7
         A4, Q, A4, E, C5, E, E5, Q, D5, E, C5, E,   // bar 2  Am
         B4, DQ, C5, E, D5, Q, E5, Q,                // bar 3  E7
@@ -80,8 +105,9 @@ public class KorobeinikiSong implements ChiptuneSong {
         R, E, D5, Q, F5, E, A5, Q, G5, E, F5, E,    // bar 5  Dm
         E5, DQ, C5, E, E5, Q, D5, E, C5, E,         // bar 6  C
         B4, Q, B4, E, C5, E, D5, Q, E5, Q,          // bar 7  E7
-        C5, Q, A4, Q, A4, Q, R, Q                   // bar 8  Am
+        C5, Q, A4, Q, A4, Q                         // bar 8  Am
     );
+    return runOut ? t.addRun(E4, DS5, Q / 12) : t.addNotes(R, Q);
   }
 
   private static Track leadB() {
@@ -99,7 +125,40 @@ public class KorobeinikiSong implements ChiptuneSong {
 
   @Override
   public Track getLead() {
-    return leadA().addNotes(leadA()).addNotes(leadB());
+    return leadA(false).addNotes(leadA(false)).addNotes(leadB())
+        .addNotes(bright(leadA(true)))
+        .addNotes(bright(leadA(false)))
+        .addNotes(leadHighB());
+  }
+
+  // Give every note a software envelope: a short 25% duty attack, then a 50%
+  // duty body that starts lower and holds. The phase never restarts, so the
+  // change is a change of tone and not a second note.
+  private static Track bright(Track plain) {
+    Track t = new Track();
+    for (Note n : plain.notes) {
+      if (n.midi < 0 || n.durationFrames <= ATTACK_FRAMES) {
+        t.add(n);
+        continue;
+      }
+      t.add(new Note(n.midi, ATTACK_FRAMES, n.volume, BRIGHT, SOSTENUTO));
+      t.add(new Note(n.midi, n.durationFrames - ATTACK_FRAMES,
+          n.volume * BODY_LEVEL, SQUARE, BODY_DECAY));
+    }
+    return t;
+  }
+
+  // the B theme one octave up. it ends with a run back to the first note.
+  private static Track leadHighB() {
+    Track t = singVoice(LEAD_B_STEPS).withVibrato(0.2, VIB_HZ, S * 3);
+    t.addNotes(
+        E5, H, C5, H,  D5, H, B4, H,                // bars 1-2
+        C5, H, A4, H,  GS4, DH, R, Q,               // bars 3-4
+        E5, H, C5, H,  D5, H, B4, H,                // bars 5-6
+        C5, Q, E5, Q, A5, H,                        // bar 7, the climb
+        GS5, H                                      // bar 8, turnaround
+    );
+    return t.withNoFx().addRun(C4, DS5, H / 16);
   }
 
   /* === HARMONY (pulse 2) === */
@@ -132,7 +191,29 @@ public class KorobeinikiSong implements ChiptuneSong {
 
   @Override
   public Track getHarmony() {
-    return harmonyA().addNotes(harmonyA()).addNotes(harmonyB());
+    return harmonyA().addNotes(harmonyA()).addNotes(harmonyB())
+        .addNotes(harmonyA()).addNotes(harmonyA()).addNotes(washB());
+  }
+
+  // A chord played as a fast arpeggio. It starts quiet and swells across the
+  // bar, which pulls the ear into the next bar.
+  private static void wash(Track t, int frames, int... chord) {
+    for (int f = 0; f < frames; f += WASH_NOTE_FRAMES) {
+      t.withVolume((1 + (WASH_PEAK_STEPS - 1) * f / W) * GB_STEP);
+      t.addNotes(chord[f / WASH_NOTE_FRAMES % chord.length], WASH_NOTE_FRAMES);
+    }
+  }
+
+  private static Track washB() {
+    Track t = new Track().withDefaults(GB_STEP, WASH_DUTY)
+        .withDecay(SOSTENUTO);
+    for (int i = 0; i < 3; i++) {                   // bars 1-6
+      wash(t, W, A3, C4, E4, A4);                   // Am
+      wash(t, W, GS3, B3, D4, E4);                  // E7
+    }
+    wash(t, W, A3, C4, E4, A4);                     // bar 7
+    wash(t, H, GS3, B3, D4, E4);                    // bar 8
+    return t.addNotes(R, H);
   }
 
   /* === BASS (triangle) === */
@@ -174,6 +255,10 @@ public class KorobeinikiSong implements ChiptuneSong {
 
   @Override
   public Track getBass() {
+    return bassPass().addNotes(bassPass());
+  }
+
+  private static Track bassPass() {
     return bassA().addNotes(bassA())
         .addNotes(bassHalfB()).addNotes(bassHalfB());
   }
@@ -206,6 +291,49 @@ public class KorobeinikiSong implements ChiptuneSong {
     for (int bar = 0; bar < BARS; bar += 2) {
       drums.addNotes(drumPair());
     }
-    return drums;
+    for (int bar = 0; bar < BARS - 2; bar += 2) {
+      drums.addNotes(kitPair());
+    }
+    return drums.addNotes(kitBar1()).addNotes(kitFill());
+  }
+
+  /* the NES pass kit: the same ticks, with a kick and a snare on the beats */
+
+  private static Track kitVoice() {
+    return new Track().withDefaults(TICK_VOL, DRUM_DUTY).withDecay(SOSTENUTO);
+  }
+
+  private static void beatTick(Track t, int drum) {
+    t.withVolume(SNARE_VOL).addNotes(drum, E);
+    t.withVolume(TICK_VOL).addNotes(NZ0, 1, R, E - 1);
+  }
+
+  private static Track kitBar1() {
+    Track t = kitVoice();
+    beatTick(t, KICK);
+    beatTick(t, SNARE);
+    t.addNotes(KICK, E, NZ0, 1, R, S - 1, NZ0, 1, R, S - 1);
+    beatTick(t, SNARE);
+    return t;
+  }
+
+  private static Track kitPair() {
+    Track t = kitBar1();
+    beatTick(t, KICK);
+    beatTick(t, SNARE);
+    beatTick(t, KICK);
+    beatTick(t, SNARE);
+    return t;
+  }
+
+  // the turnaround bar: half a bar of groove, then a snare roll that grows
+  private static Track kitFill() {
+    Track t = kitVoice();
+    beatTick(t, KICK);
+    beatTick(t, SNARE);
+    for (int hit = 1; hit <= 8; hit++) {
+      t.withVolume(SNARE_VOL * hit / 8).addNotes(SNARE, S);
+    }
+    return t;
   }
 }
